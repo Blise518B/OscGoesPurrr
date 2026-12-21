@@ -187,10 +187,18 @@ and the manual way.
   avatar, through your PSVR2Toolkit (its experimental builds, which need a
   jailbroken headset). Windows only; off until you switch it on in
   Settings → Features.
+- 🐺 **DG-Lab Coyote e-stim — a beta** — one or two Coyote 3.0 straight
+  over Bluetooth, no DG-Lab app. Each channel plays from parameters on your
+  avatar (a contact, a PhysBone, a toggle) inside the strength set on the
+  Coyote's own wheel, so a touch is never stronger than you set it. Every
+  connection starts at 0, and OGP only connects a Coyote you picked. It's
+  new: test carefully, start low and keep the big Stop at the top of its
+  page in reach. Never place the pads so the current crosses your chest.
+  Off until you switch it on in Settings → Features.
 
 ## Coming later
 
-DG-Lab Coyote e-stim and The Handy are in the works.
+The Handy is in the works.
 See the [roadmap](https://blise518b.github.io/OscGoesPurrr/#roadmap).
 
 ## For developers
@@ -207,7 +215,8 @@ then `pytest`. The code lives in `src/`, build and release scripts in
 
 ## License
 
-[MIT](LICENSE). It also uses other open-source projects, each under its
-own license ([list](THIRD_PARTY_NOTICES.md)).
+Copyright (C) 2026 Blise518B, under the [GNU AGPL v3](LICENSE) or any later
+version (releases up to 0.16.2 were MIT). It also uses other open-source
+projects, each under its own license ([list](THIRD_PARTY_NOTICES.md)).
 
 <sub>Built with the help of AI.</sub>

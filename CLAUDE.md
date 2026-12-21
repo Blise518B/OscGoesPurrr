@@ -5,7 +5,7 @@ A VRChat OSC → haptic router for Buttplug.io toys via Intiface. Python
 (ARCHITECTURE.md § "Linux" has the few places the code differs).
 
 **This branch is the public, shareable build.** The other haptic
-backends — main's SteamVR tracker haptics, DG-Lab Coyote, The Handy —
+backends — main's SteamVR tracker haptics, The Handy —
 live on `main` and are deliberately *not* here.
 Don't re-add one on a whim: the point of this branch is a small surface
 a stranger can install and understand. If a backend genuinely needs to
@@ -20,6 +20,131 @@ in "What are you here for?" and Settings → Features, Windows only (the
 user's own PSVR2Toolkit, never bundled). Off, VRChat quiet and its own anti-stuck (the PSVR2 page's Contact card)
 hold for it, and the engine is the last gate (a
 level not re-sent plays nothing).
+
+**The DG-Lab Coyote came back (2026-11-21, Blise's ask; two at once was a
+user's request)** — not ported byte for byte but rewritten against DG-Lab's
+published V3 protocol, because main's engine broke three of its rules
+(`coyote_protocol.py` / `coyote_ble.py` / `coyote_engine.py` /
+`coyote_router.py` / `coyote_limits.py`, `controllers/coyote_facade.py`,
+`settings/coyote.py`, `ui/views/coyote.py`, `tools/coyote_probe.py`).
+Coyote 3.0 only, straight over Bluetooth (no DG-Lab app), **two slots**,
+`feature_coyote` **off by default**, its own page after PSVR2, a Home row,
+`OGP/CoyoteConnected` + `OGP/Coyote1Connected` / `2`. **Probed on Blise's
+Coyote on 2026-12-16** with `tools/coyote_probe.py` (one device, channel
+A; the app itself not yet run): it answers every set-to-0 (also when
+already 0), a frame that changes nothing still gets a B1 (the strength is
+readable), each wheel click is a B1 with sequence 0, the 100 ms beat
+holds, and **the output stops at once when frames stop and when the link
+is cut** -- after a cut it reports strength 0 by itself. 20 of 200 is a
+comfortable test strength there. The app was tried on it from 2026-12-16
+to 12-21. Not yet tried: the soft limit (BF), two devices at once. It is
+e-stim, so the engine is the last gate. Keep these true:
+* **It ships as a beta** (0.17.0, Blise's ask 2026-12-21: friends test it
+  first, "test carefully", with a big stop button at the top). A Beta bar
+  sits above the page -- BETA, "test carefully" and the big Stop / Resume
+  (`_coyote_stop_btn`, Home's On / Off) -- pinned by the window, so it never
+  scrolls away (`ui/pinned_scroll.py`; a page registers its bar in
+  `_pinned_tops`, `_wrap_page` pins it). A BETA tag on its sidebar entry
+  (`OscGoesPurrrUI._NAV_BETA`) and beside its switch in Settings → Features
+  (`SettingsMixin._BETA_FEATURES`); Help's section, README, the site and
+  What's new say beta too. The guide has no Coyote page yet (its link
+  points at Settings → Features). Ending the beta = emptying those two and
+  taking the words out.
+* **Firmware from the DG-Lab 4.x app can hide the Coyote's name**
+  ("privacy broadcast", dglab-bluetooth-protocol issues #48 / #50); Blise's
+  did, and went back to it after a few reconnections. A slot's own Coyote
+  is therefore found by its address too (`coyote_ble.is_coyote`); a new one
+  has to show its name to be listed, which DG-Lab's gesture does -- both
+  wheels turned down together and held until the light changes
+  (`coyote_protocol.HIDDEN_NAME_HINT`, shown wherever nothing is found).
+  Right after connecting it sends an undocumented notification starting
+  `0x53` (then the end of its address); it is ignored.
+* **The page keeps the test apart from the settings** (Blise's ask,
+  2026-12-16, after trying it): per Coyote a *Right now* card -- the
+  strength (the wheel's, − / + ask the device for a step), *Playing now*,
+  and the test as its own box in the warning colour whose button
+  plays only while it is **held** (pressed / released, never a toggle) --
+  and a *Set up* card that plays nothing, one channel at a time (A | B):
+  Plays from your avatar, How it feels (Pulses, Fades in over), Limit
+  (Never above) and Advanced (the balances, folded).
+* **A channel plays from any number of avatar parameters, each a Float or
+  a Bool** (Blise's ask, 2026-12-21; `coyote_limits.MAX_SOURCES`, 8). Each
+  is a card with the Float | Bool switch at its top, and under it only what
+  that kind has: a Float, Starts at and Sensitivity; a Bool, While on or
+  Pulse, Intensity and (for Pulse) Pulse length. The strongest of them
+  plays. Pick… sets the kind from what the avatar sends (True / False is a
+  Bool); a typed name keeps it. Switching kind keeps the other kind's
+  values. A Pulse starts only when a Bool is seen *coming on* -- one
+  already on when it is added, when a Coyote connects or when output or
+  VRChat comes back is no new touch: nothing by surprise -- and plays its
+  whole length however short the touch. A channel from before (one `parameter` with
+  threshold and gain) is read as one Float. Each parameter has an `id`, so
+  Ctrl+Z follows it through a removal.
+  **What you use every time comes first** (Blise's call, 2026-12-21):
+  under the Beta bar a slim Link card (Connect, Let go, the found Coyotes;
+  Swap only with a Coyote in each slot), then each Coyote -- its header
+  with the battery and its own Stop all, *Right now* over *Set up*, Set
+  up in two columns -- and a *Coyote settings* frame at the bottom for
+  what is set once: Connect when OGP starts, anti-stuck, Tell VRChat.
+* **A Coyote is only ever one the user picked.** Connect connects the
+  slots' own and only *lists* any other it finds (the page's Found nearby,
+  *Use as Coyote n*); the engine connects to a slot's address and no
+  other, `coyote_use` takes only an address the last scan saw, and a
+  Coyote that stops being picked while the radio is still connecting gets
+  nothing written to it. Never bring back taking the nearest one: at a
+  meet-up that is somebody else's body. The found rows are in address
+  order and rebuilt only when a Coyote comes or goes -- never by signal,
+  or a row would change places under a click.
+* **Nothing is assumed about the strength.** What the engine knows is what
+  the device said (B1). A change it doesn't answer is asked again, never
+  taken as done.
+* **The strength is the device's own.** Contacts only move the pulse
+  intensity (0-100 %) inside the strength the wheel -- or the page's slider,
+  which asks the device and climbs `STRENGTH_STEP_UP` per answered frame --
+  was set to. The engine never raises it by itself, and the wheel wins over
+  a change still in flight.
+* **Every connection starts at zero**: a channel plays nothing, and
+  nothing else is asked of it, until the device has *said* 0 -- however
+  long that takes (the page says it hasn't answered). A strength or Feel
+  it asked for meanwhile is refused, never kept for later (the page greys
+  both). Letting go (release,
+  quit, a slot given another device, a lost link, the feature off) sets 0
+  first, twice, every device at once; no write and no disconnect is waited
+  for longer than its own short limit, so one hung Coyote never keeps the
+  other from zero.
+* **The soft limit is written before any output frame** and a connection
+  whose limit couldn't be written is dropped. It caps the wheel too and the
+  device keeps it -- with the two balance values, which is why those are
+  settings on the page rather than constants. **No hard limit** (Blise's
+  call, 2026-12-21: "if the user wants to, they can make it ... fully at
+  full strength"): it starts at the device's full 200 and the page raises
+  it without asking; only Ctrl+Z asks before raising one, as every store's
+  undo does.
+* **One frame every 100 ms, on a `time.sleep` beat**, never sooner on a
+  change: each frame *is* the next 100 ms of output. One strength change at
+  a time, waiting for its B1 (`ACK_WAIT_S`).
+* Rising takes the channel's rise time, falling is at once; a level not
+  sent again for `LEVEL_TTL_S` plays nothing; Stop (Home's Off) silences,
+  forces the strength to 0 whatever the engine believed (and back to 0 if
+  the wheel is turned while stopped) and is kept across restarts -- undoing
+  it with Ctrl+Z asks; Off, VRChat quiet and the Coyotes' own anti-stuck
+  send 0, and Off also ends Feel it (`engine.end_all()` on Off's own edge;
+  VRChat being closed doesn't, Feel it is how the strength gets set);
+  **never the OGP/Test floor**.
+* bleak's Windows backend raises `CancelledError` when Windows gives up on
+  an operation. The engine treats that as a failed operation
+  (`coyote_engine._cancelled()` tells it from a real task cancellation), so
+  it never ends the supervisor or skips a goodbye. Keep new awaits on the
+  radio inside that pattern.
+* Every range lives in `coyote_limits.py`; no setting widens it.
+* Auto-connect is off by default. A slot keeps its device by address;
+  `coyote_settings.json` is shared with the full edition, whose keys are
+  left alone (ours: `slots`) -- its device isn't taken over either.
+* The probe plays only after the device said 0 and then exactly the
+  strength asked for, never past 30, never without a typed yes.
+* Every other Coyote project worth reading is GPL / AGPL (ShockingVRC,
+  Neko-VRC, Coyote-Game-Hub, dglab-kit-python): learn from them, never copy
+  their code. coyote-vrchat is MIT.
 
 **PiShock is the one that came back (2026-09-24, Blise's ask)** — USB
 serial only (`pishock_serial.py` / `pishock_engine.py` /
@@ -813,8 +938,15 @@ true: switching any anti-stuck off or lengthening a timer asks on Ctrl+Z
 are not held back by a sleeping toy or one without anti-stuck. Settings'
 card is **Safety** (Off while you're away + a button to each page).
 
-**License:** MIT, like the other 518 repos; keep public mentions of it to
-one line. Everything the exe bundles keeps its own license, listed in
+**License:** the GNU AGPL v3 or any later version (Blise's call, 2026-12-16:
+"more in line with other vrc tools that are similar"; it was MIT, like the
+other 518 repos, up to 0.16.2 -- those releases stay MIT). `LICENSE` is the
+verbatim text, so GitHub recognises it; the copyright line is in the README.
+Keep public mentions of it to one line. GPL-3 and AGPL-3 code may now be
+combined with OGP's (GPL v3 section 13), but the "learn from it, never copy
+its code" rules below for OscGoesBrrr, Haptic Pancake, ShockOSC and the
+vendors' protocols stay until Blise lifts them one by one.
+Everything the exe bundles keeps its own license, listed in
 `THIRD_PARTY_NOTICES.md` — generated by `tools/make_third_party_notices.py`
 from the venv and the engine checkout, bundled into the exe, shown from
 Help → License. Regenerate it whenever `requirements.txt` changes or the

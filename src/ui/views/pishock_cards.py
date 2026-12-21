@@ -119,6 +119,22 @@ class ValueSlider(QWidget):
             set_quiet(self.slider, self._to_slider(v))
         self.value_label.setText(self._fmt(self.value()))
 
+    def set_range(self, lo: float, hi: float) -> None:
+        """A linear slider's new ends (the Coyote's strength ends at its
+        limit). The value stays where it still fits; nothing is sent. Left
+        alone while the hand is on it."""
+        if self._log or (lo, hi) == (self._lo, self._hi) or not hi >= lo:
+            return
+        if self.slider.isSliderDown() or self._timer.isActive():
+            return
+        value = self.value()
+        self._lo, self._hi = lo, hi
+        self._steps = max(1, round((hi - lo) / self._step))
+        was = self.slider.blockSignals(True)
+        self.slider.setRange(0, self._steps)
+        self.slider.blockSignals(was)
+        self.set_value(value)
+
     def flush(self) -> None:
         """Send a value still waiting for the hand to stop, now (the card is
         about to show something else)."""

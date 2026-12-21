@@ -66,6 +66,7 @@ class HistoryFacade:
                          ("params_settings", self._history_params_restored),
                          ("suits_settings", self._history_suits_restored),
                          ("psvr2_settings", self._history_psvr2_restored),
+                         ("coyote_settings", self._history_coyote_restored),
                          ("_session_settings", self._history_sessions_restored)):
             store = getattr(self, attr, None)
             if store is not None:
@@ -364,6 +365,15 @@ class HistoryFacade:
         self.psvr2_router.configure()
         ui = getattr(self, "ui", None)
         fn = getattr(ui, "refresh_psvr2_status", None) if ui is not None else None
+        if fn is not None:
+            fn()
+
+    def _history_coyote_restored(self, changes: List[Change]) -> None:
+        s = self.coyote_settings
+        self.coyote_engine.set_paused(not s.get_enabled())
+        self._coyote_apply()        # an undone slot lets its Coyote go
+        ui = getattr(self, "ui", None)
+        fn = getattr(ui, "refresh_coyote_status", None) if ui is not None else None
         if fn is not None:
             fn()
 

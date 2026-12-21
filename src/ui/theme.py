@@ -213,6 +213,10 @@ TRACKERS_HUE = "blue"
 # like the trackers, and PlayStation's own colour. Every other hue already
 # means something (and red, amber and grey mean errors, warnings, neutral).
 PSVR2_HUE = TRACKERS_HUE
+# The DG-Lab Coyotes (their page, their icon, their Home row): the shockers'
+# yellow -- "everything about shocks yellow", and e-stim is the same family.
+# Its own icon (two pads and a pulse) tells it from the bolt.
+COYOTE_HUE = SHOCKERS_HUE
 
 
 def friend_hue(index: int) -> str:
@@ -817,6 +821,8 @@ QLabel#navGroup, QLabel#listDivider {
     color: %(dim)s; font-size: 10px; font-weight: 700; letter-spacing: 1px;
 }
 QLabel#navGroup { padding: 0px 10px 2px 10px; }
+/* a beta page's tag on its sidebar entry (the Coyote) */
+QLabel#navBeta { padding: 0px 6px; font-size: 9px; letter-spacing: 1px; border-radius: 8px; }
 QPushButton[role="modeBtn"] {
     font-size: 12px; padding: 3px; color: %(muted)s;
 }

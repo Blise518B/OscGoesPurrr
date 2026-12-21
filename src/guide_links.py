@@ -20,6 +20,8 @@ PAGES = {
     "Shockers": "shockers/",
     "Suits": "suits/",
     "PSVR2": "psvr2/",
+    # no page of its own in the guide yet: where it is switched on
+    "Coyote": "settings/features/",
     "My Avatar Remote": "avatar-remote/",
     "Statistics": "records/statistics/",
     "Log": "records/log/",

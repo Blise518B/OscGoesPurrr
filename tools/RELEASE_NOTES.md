@@ -29,11 +29,39 @@ update itself at launch.
 <!-- Replace this section before each release. Keep it short and concrete:
      what changed, and what a user would notice. -->
 
-A small update to 0.16.1.
+### DG-Lab Coyote e-stim — a beta: test carefully
 
-- **Toy cards start folded.** On the Toys page each toy is one row, its
-  bar, until you click it: a click opens its signal chains, another folds
-  it away again. A click on a toy's row on Home still opens its card.
+The DG-Lab Coyote 3.0 joins this edition as a **beta**. It is new and only
+a few people have tried it, so test carefully, start at a low strength, and
+tell us what you find on
+[GitHub](https://github.com/Blise518B/OscGoesPurrr/issues). It's off until
+you switch it on in **Settings → Features**.
+
+- **One or two Coyotes, straight over Bluetooth.** No DG-Lab app; close it
+  or disconnect it first. Press Connect on the Coyote page and pick yours
+  from the ones found: OGP never takes a Coyote by itself, so it can't end
+  up driving somebody else's. Each is remembered in its slot.
+- **A big Stop at the top.** It stays there while you scroll. It sets every
+  strength back to 0 and keeps it there until you press Resume, even after a
+  restart. Home's Coyote switch does the same.
+- **The strength is the Coyote's own.** Set it with the wheel or the page's
+  − and +. Your avatar only decides how much of it plays, so a touch is never
+  stronger than you set it. Every connection starts at 0, and nothing plays
+  until the Coyote has said so.
+- **Played from your avatar.** Each channel plays from any number of
+  parameters (a contact, a PhysBone, a toggle), each a Float or a Bool with
+  its own settings. A Bool plays while it is on, or as a pulse of a length
+  you choose. The strongest one plays.
+- **A test that plays only while held.** It sits apart from the settings.
+  Hold it and turn the strength up slowly until it is the most you ever
+  want.
+- **Safety.** Off, the sidebar's strength, VRChat going silent and the
+  Coyote's own anti-stuck all hold it back. If OGP stops sending, the Coyote
+  goes quiet within half a second. Never place the pads so the current
+  crosses your chest.
+
+Also new: OscGoesPurrr is now under the GNU AGPL v3 or any later version
+(releases up to 0.16.2 were MIT).
 
 **Coming from 0.15?** 0.16.0 brought a Toys page, a switch per action on
 each shocker, friends tied to their VRChat accounts, a guided tour, Ctrl+Z

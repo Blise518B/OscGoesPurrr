@@ -71,6 +71,7 @@ from ui.widgets import (
     install_rainbow_scrollbars as _install_rainbow_scrollbars,
 )
 from ui.live_theme import LiveTheme as _LiveTheme
+from ui.pinned_scroll import PinnedScrollArea as _PinnedScrollArea
 
 # View mixins extracted from this file (see step 4 of the structural
 # refactor). Each mixin owns a coherent slice of the UI; this class
@@ -91,6 +92,7 @@ from ui.views.log_page import LogPageMixin
 from ui.views.pishock import PiShockMixin
 from ui.views.suits import SuitsMixin
 from ui.views.psvr2 import PSVR2Mixin
+from ui.views.coyote import CoyoteMixin
 from ui.views.friends import FriendsMixin
 from ui.views.params import ParamsMixin
 from ui.views.whats_new import WhatsNewMixin
@@ -172,6 +174,7 @@ class OscGoesPurrrUI(
     PiShockMixin,
     SuitsMixin,
     PSVR2Mixin,
+    CoyoteMixin,
     FriendsMixin,
     ParamsMixin,
     WhatsNewMixin,
@@ -390,7 +393,7 @@ class OscGoesPurrrUI(
         # The sidebar's order (Blise's call, 2026-11-17): Home, Friends, then
         # the devices in Home's own order, then the rest -- Help's tiles follow it
         view_names = ["Home", "Friends", "Toys", "Shockers", "Suits", "PSVR2",
-                      "My Avatar Remote",
+                      "Coyote", "My Avatar Remote",
                       "Statistics", "Log",
                       "OSC Inspector", "OSC Diagnostics", "System Log",
                       "Settings", "Help"]
@@ -402,6 +405,7 @@ class OscGoesPurrrUI(
             "Shockers": self._build_pishock_view,
             "Suits": self._build_suits_view,
             "PSVR2": self._build_psvr2_view,
+            "Coyote": self._build_coyote_view,
             "Friends": self._build_friends_view,
             "My Avatar Remote": self._build_params_view,
             "OSC Inspector": self._build_network_debug_view,
@@ -487,14 +491,23 @@ class OscGoesPurrrUI(
         its natural width without locking the window above the page minimum.
         Content fills the full available viewport width — Qt's normal layout
         behaviour resizes the page to the scroll area's viewport, so cards
-        and buttons grow to use the whole window."""
-        scroll = QScrollArea()
+        and buttons grow to use the whole window.
+
+        A page that registered a bar in `_pinned_tops` (the Coyote page's
+        Beta bar and its big Stop) gets it pinned above what scrolls: it is
+        taken out of the page and never scrolls away."""
+        top = getattr(self, "_pinned_tops", {}).get(name)
+        scroll = QScrollArea() if top is None else _PinnedScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         _install_rainbow_scrollbars(scroll)
         scroll.setWidget(page)
+        if top is not None:
+            if page.layout() is not None:
+                page.layout().removeWidget(top)
+            scroll.pin_top(top)
         return scroll
 
     # ----------------------------------------------------------
@@ -591,6 +604,9 @@ class OscGoesPurrrUI(
                  "My OWO, both driven by the same contacts on your avatar.",
         "PSVR2": "Your PlayStation VR2 headset's rumble motor, from a contact "
                  "on your avatar, through PSVR2Toolkit (a jailbroken headset).",
+        "Coyote": "Beta - test carefully. One or two DG-Lab Coyote 3.0 e-stim "
+                  "units over Bluetooth, each channel played by parameters on "
+                  "your avatar.",
         "Statistics": "Your sessions with a timeline for each, lifetime "
                       "totals and fun facts, and when you play.",
         "Log": "Who did what, person by person: every friend's, Me's and web "
@@ -672,9 +688,24 @@ class OscGoesPurrrUI(
             lambda: home.setIcon(_icon_home(COLOR_ACCENT)))
         lay.addSpacing(2)
         plain = []
-        for name in ("Friends", "Toys", "Shockers", "Suits", "PSVR2", "My Avatar Remote",
+        for name in ("Friends", "Toys", "Shockers", "Suits", "PSVR2", "Coyote",
+                     "My Avatar Remote",
                      "Statistics", "Log"):
             plain.append(nav_button(name))
+        # A beta wears it on its entry (the Coyote, Blise's ask 2026-12-21:
+        # friends test it first, "test carefully"). The text stays the page's
+        # name -- the icons and select_view go by it.
+        for name in self._NAV_BETA:
+            tag = QLabel("BETA")
+            tag.setObjectName("navBeta")
+            tag.setProperty("role", "pill")
+            tag.setProperty("tone", "warn")
+            tag.setAttribute(Qt.WA_TransparentForMouseEvents)
+            tag_lay = _hbox(0, 0)
+            tag_lay.setContentsMargins(0, 0, 6, 0)
+            tag_lay.addStretch(1)
+            tag_lay.addWidget(tag, 0, Qt.AlignVCenter)
+            self.nav_buttons[name].setLayout(tag_lay)
         # The same break before each of the two lower groups; the TOOLS
         # label sits tight above the group it names.
         lay.addSpacing(self._NAV_GROUP_GAP)
@@ -853,9 +884,12 @@ class OscGoesPurrrUI(
 
     _SIDEBAR_LINK_BTN_H = 26
     _NAV_GROUP_GAP = 10
+    # Pages that are a beta: a BETA tag on their sidebar entry
+    _NAV_BETA = ("Coyote",)
     # Each sidebar entry's icon under Home's own (ui/icons.page_icon)
     _NAV_ICONS = {"Toys": "toys", "Friends": "friends", "My Avatar Remote": "params",
                   "Shockers": "shock", "Suits": "suits", "PSVR2": "psvr2",
+                  "Coyote": "coyote",
                   "Statistics": "stats", "Log": "activity",
                   "OSC Inspector": "inspector",
                   "OSC Diagnostics": "diagnostics", "System Log": "log",
@@ -909,6 +943,7 @@ class OscGoesPurrrUI(
             "Shockers": ("refresh_pishock_status", "_refresh_pishock_live"),
             "Suits": ("refresh_suits_status", "_refresh_suits_live"),
             "PSVR2": ("refresh_psvr2_status", "_refresh_psvr2_live"),
+            "Coyote": ("refresh_coyote_status", "_refresh_coyote_live"),
             "Friends": ("refresh_friends",),
             "My Avatar Remote": ("refresh_params_live",),
             "Settings": ("_refresh_sessions_view",

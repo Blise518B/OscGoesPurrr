@@ -16,6 +16,7 @@ from ._paths import (
     PARAM_BOARDS_FILE,
     PISHOCK_SETTINGS_FILE,
     PSVR2_SETTINGS_FILE,
+    COYOTE_SETTINGS_FILE,
     SESSIONS_DIR,
     SESSIONS_SETTINGS_FILE,
     SPS_SOURCES_FILE,
@@ -32,6 +33,7 @@ from .known_devices import KnownDevicesRegistry
 from .param_boards import ParamBoardsSettingsManager
 from .pishock import PiShockSettingsManager
 from .psvr2 import PSVR2SettingsManager
+from .coyote import CoyoteSettingsManager
 from .sessions import SessionSettingsManager
 from .sps_sources import SpsSourceManager
 from .suits import SuitsSettingsManager
@@ -46,6 +48,7 @@ __all__ = [
     "PARAM_BOARDS_FILE",
     "PISHOCK_SETTINGS_FILE",
     "PSVR2_SETTINGS_FILE",
+    "COYOTE_SETTINGS_FILE",
     "SESSIONS_DIR",
     "SESSIONS_SETTINGS_FILE",
     "SPS_SOURCES_FILE",
@@ -62,6 +65,7 @@ __all__ = [
     "ParamBoardsSettingsManager",
     "PiShockSettingsManager",
     "PSVR2SettingsManager",
+    "CoyoteSettingsManager",
     "SessionSettingsManager",
     "SpsSourceManager",
     "SuitsSettingsManager",

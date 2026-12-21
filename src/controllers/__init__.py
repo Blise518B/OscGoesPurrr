@@ -23,6 +23,7 @@ from .steamvr_toys_facade import SteamVRToysFacade
 from .pishock_facade import PiShockFacade
 from .suits_facade import SuitsFacade
 from .psvr2_facade import PSVR2Facade
+from .coyote_facade import CoyoteFacade
 from .friends_facade import FriendsFacade
 from .params_facade import ParamsFacade
 from .toy_sounds_facade import ToySoundsFacade
@@ -48,6 +49,7 @@ __all__ = [
     "PiShockFacade",
     "SuitsFacade",
     "PSVR2Facade",
+    "CoyoteFacade",
     "FriendsFacade",
     "ParamsFacade",
     "ToySoundsFacade",

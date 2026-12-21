@@ -152,17 +152,19 @@ become a failure mode of its own. Gated by `feature_osc_router_518`.
 
 ### 3. The Muscles — a sealed engine
 
-This edition ships six hardware backends: Buttplug toys, and — each
+This edition ships seven hardware backends: Buttplug toys, and — each
 behind a switch that is off by default — shockers (a PiShock or OpenShock
 hub on USB), a bHaptics suit (straight over Bluetooth), an OWO suit
-(through the My OWO app), haptic trackers (through SteamVR) and the PSVR2
-headset's rumble (through PSVR2Toolkit). The full-featured build fans the same OSC
+(through the My OWO app), haptic trackers (through SteamVR), the PSVR2
+headset's rumble (through PSVR2Toolkit) and DG-Lab Coyote e-stim (one or
+two, straight over Bluetooth). The full-featured build fans the same OSC
 state out to eight of them side-by-side — SteamVR tracker haptics,
 bHaptics, PiShock, DG-Lab Coyote, OWO, The Handy, PSVR2 — all following
 the sealed-box contract below; the others are deliberately absent here
 rather than shipped half-finished. What stays is the contract, so adding
 one back is adding files (see "How to add a new haptic backend") — which
-is how PiShock, the suits, the trackers and the PSVR2 headset came back.
+is how PiShock, the suits, the trackers and the PSVR2 headset came back,
+and the Coyote (rewritten against DG-Lab's published protocol, not ported).
 
 * **`haptic_engine.py` — Buttplug.io toys.** Runs its own isolated
   `asyncio` event loop in a worker thread. Owns the
@@ -382,6 +384,76 @@ is how PiShock, the suits, the trackers and the PSVR2 headset came back.
   The connect / reconnect loop is main's `engine_base.ReconnectingEngine`
   (the thread half only), and `_open` asks `get_driver_active()` because
   the toolkit's `init()` succeeds without SteamVR.
+
+* **`coyote_engine.py` — DG-Lab Coyote 3.0 e-stim, up to two.** Straight
+  over Bluetooth (`coyote_ble.py`, `bleak` behind bhaptics_ble's radio /
+  link interface), behind `feature_coyote` (off by default). The frames
+  are `coyote_protocol.py`, pure, written from DG-Lab's published V3
+  document: a 20-byte B0 every 100 ms carrying four 25 ms period /
+  intensity pairs per channel, a 7-byte BF for the soft limits and balance,
+  B1 notifications for the strength. E-stim, so this is the last gate and
+  its rules are the design:
+  * **Two layers of "how strong".** The channel *strength* (0-200) is the
+    device's own state -- its wheel changes it -- and the engine only reads
+    it from B1 and passes on what the page's slider asks, a few steps per
+    answered frame (`STRENGTH_STEP_UP`), one change in flight at a time
+    (`ACK_WAIT_S`), the wheel winning. The router's *level* (0..1) becomes
+    the pulse intensity (0-100 %) inside that strength. So a contact can
+    never play harder than the person set by hand, and the hot path never
+    waits on a device answer.
+  * **Zero first, and nothing assumed.** A new connection writes BF (a
+    failure drops it), then sets both strengths to 0 with a sequence
+    number; until the device *says* 0 the channel plays nothing and nothing
+    else is asked of it. No answer changes nothing the engine knows: the
+    question is asked again every `ACK_WAIT_S` (an absolute setting, so
+    twice is once), for the zero as for any later change. Stop puts every
+    channel back into this state. What the page asks of a channel while it
+    is in it (a strength, Feel it) is refused rather than kept, so nothing
+    fires by itself when a slow device finally answers.
+  * **Letting go is bounded.** Release, quit, a slot given another device
+    and a lost link all write the zero twice (each write under
+    `_GOODBYE_WRITE_S`, with a moment to leave the radio) and then
+    disconnect (under `_CLOSE_S`) -- every device at once with
+    `asyncio.gather`, so a hung write or a slow disconnect on one never
+    keeps the other from its zero. The beat's own writes are bounded too
+    (`_WRITE_S`); one that hangs drops the link. A `CancelledError` out of
+    the radio that isn't this task being cancelled -- bleak's Windows
+    backend raises one when Windows gives up on an operation -- is a failed
+    operation like any other (`_cancelled()`): it never ends the supervisor
+    and never aborts another device's goodbye.
+  * **The beat.** The device plays 100 ms per frame, so frames go out on a
+    `time.sleep` beat from a small thread of their own (Windows keeps that
+    to the millisecond; asyncio's timeouts round up to 15.6 ms and would
+    leave gaps), which only wakes each device's writer on the engine's
+    asyncio loop. Never sooner on a change: an early frame would overlap
+    the one playing.
+  * Rising is limited to the channel's rise time, per 25 ms pair; falling
+    is at once. A level not sent again for `LEVEL_TTL_S` plays nothing.
+    Paused silences, zeroes the strength and refuses levels, Feel it and
+    the slider.
+  * **Slots.** `coyote_limits.SLOTS` (2) devices, each kept in its slot by
+    Bluetooth address -- one the user picked. The engine connects to a
+    slot's address and no other: Connect scans once and *lists* every
+    Coyote it saw (`seen`, nearest first), and the facade's `coyote_use`
+    is the one way an address gets into a slot. Background rescans, with a
+    growing gap, only look for the slots' own. Each connection carries a
+    token, so a late callback of an earlier link to the same device can't
+    touch the new one; and what changed while the radio was busy
+    connecting (released, the slot emptied, a limit lowered) is checked
+    again before anything is written to the device, and once more before
+    the link is taken.
+  * **Found by name, or by a slot's address.** `coyote_ble.is_coyote`:
+    firmware from the DG-Lab 4.x app can leave the name out of the
+    advertisement ("privacy broadcast"), so the scan is told the slots'
+    addresses and reports those whatever they advertise; an unknown device
+    with no name is never reported. DG-Lab's way to show the name again is
+    `coyote_protocol.HIDDEN_NAME_HINT`, which every "nothing found" says.
+  `tools/coyote_probe.py` asks a real device the questions these rules
+  rest on. A Coyote 3.0 answered them on 2026-12-16: a set-to-0 is always
+  answered, also when already 0; a frame that changes nothing still gets a
+  B1; a wheel click is a B1 with sequence 0; output ends at once when
+  frames stop and when the link is cut, and after a cut the device reports
+  strength 0. Its soft limit (BF) is not tried yet.
 
 * **`remote_link.py` — the Friends link.** Other OGP users over the
   internet: QUIC between two PCs via iroh, dialled by public key (the ID a
@@ -742,6 +814,20 @@ what to do.
   `antistuck.py`) cuts a frozen contact, and the VR menu's OGP/Test floor
   rides on top only while output isn't Off.
 
+* **`coyote_router.py` — avatar parameters onto the Coyotes' channels.** A
+  ~60 Hz `PollingThread` like `PSVR2Router`, for four outputs: each slot's
+  A and B follow up to `MAX_SOURCES` raw avatar parameters, each a Float
+  (threshold and gain, `shape_float`) or a Bool (its intensity while on,
+  or a pulse of `burst_s` from each rising edge, `bool_level`); the
+  strongest is the channel's, then `scaled` by the sidebar's strength into
+  the engine's 0..1 level (all pure). Both levels of every slot go out
+  every tick, zeros too. The OSC thread wakes it for any of its
+  parameters; Off and a stale signal send 0 and clear any pulse (a Bool's
+  last value is kept, so coming back starts none), and the Coyotes' own
+  anti-stuck (one clock per parameter) cuts a frozen one. Off also ends the
+  test, which the engine plays by itself (`engine.end_all()` on Off's own
+  edge). No OGP/Test floor: that pulse is for motors.
+
 Two shared pieces outlive the backends that used to subclass them, and
 are kept because they are the documented extension point for adding one
 back:
@@ -849,6 +935,12 @@ back:
       `RainbowScrollBar`, `MainWindow`, `SliderProxy`,
       `ProgressProxy`, `Invoker`, `IdentityMark` (an identity icon as a
       widget; every one redraws on a colour change), scrollbar install.
+    * `ui/pinned_scroll.py` — `PinnedScrollArea`: a page's scroll area
+      with a bar pinned in its top margin, so the page scrolls under it.
+      A page puts its bar in `_pinned_tops[name]`; `_wrap_page` takes it
+      out of the page and pins it (the Coyote page's Beta bar and its big
+      Stop). Still a `QScrollArea`, so scrolling to a control works as on
+      every other page.
     * `ui/icons.py` + `ui/lovense_icons.py` — `QPainter`-drawn vector
       icons (the Friends cards' wave and glyph icons too) and the
       Lovense-shape icon set. `identity_icon` is the one icon per thing,
@@ -1411,7 +1503,15 @@ an ack adds latency. Keep each stage tight.
   on the engine's own latest-wins send thread under a command cap the
   hardware needs; the first change after a quiet gap goes at once.
 
-Every other backend in the full edition (Coyote, Handy) obeys the same
+* **Coyote** (`coyote_router` → `coyote_engine` → Bluetooth). The router
+  wakes on its parameters' packets and `set_levels` only stores two numbers.
+  The device's protocol is one frame per 100 ms, each of them the next
+  100 ms of output, so that beat is the send cap and a change rides the
+  next frame (50 ms on average, then the engine's own rise time). Writes go
+  without response; the one thing that waits for a device answer, a
+  strength change, is off the level path entirely.
+
+Every other backend in the full edition (the Handy) obeys the same
 shape: poll the store
 at ~60 Hz debounced, dispatch fire-and-forget on the producing thread, and
 where the hardware, an account quota or the human needs a send cap, own it
@@ -1583,6 +1683,15 @@ manager is owned by `SessionsFacade` instead):
   routes. Every value cleaned on the way in and out — it feeds the EMS
   gate. On / Off has its own setters (`set_bhaptics_enabled` /
   `set_owo_enabled`), never the generic option setters.
+* **`coyote_settings`** (`CoyoteSettingsManager`, owned by
+  `CoyoteFacade`, file `coyote_settings.json` — the full edition's file
+  name; its keys are left as they are, this edition's live under `slots`)
+  — connect-on-start (off), On / Off, the Coyotes' anti-stuck, and per
+  slot its device's address and two channels: soft limit, pulses a second,
+  rise time, the two balance values the device keeps, and the contact
+  (on, parameter, threshold, gain). Every value is kept inside
+  `coyote_limits.RANGES` on the way in and out; raising a limit asks on
+  Ctrl+Z.
 * **`param_boards`** (`ParamBoardsSettingsManager`, owned by
   `ParamsFacade`, file `param_boards.json`) — the Avatar Remote page: every
   avatar's profile (VRC Parameter Relay's shape), the last one open and

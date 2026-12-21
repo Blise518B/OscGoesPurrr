@@ -562,7 +562,7 @@ _IDENTITY_DRAW = {"toys": _draw_toy, "shock": _draw_bolt, "params": _draw_remote
                   "friends": _draw_friends, "suits": _draw_suit, "web": _draw_web}
 IDENTITY_NAMES = {"toys": "Toys", "shock": "Shockers", "params": "Avatar Remote",
                   "friends": "Friends", "suits": "Suits", "web": "Web remote",
-                  "psvr2": "PSVR2"}
+                  "psvr2": "PSVR2", "coyote": "Coyote"}
 
 
 def identity_color(what: str) -> str:
@@ -575,7 +575,8 @@ def identity_color(what: str) -> str:
     return theme.hue({"toys": theme.FRIEND_TOYS_HUE, "friends": theme.FRIENDS_HUE,
                       "web": theme.FRIENDS_HUE,          # part of Friends
                       "suits": theme.SUITS_HUE,
-                      "psvr2": theme.PSVR2_HUE}.get(what, theme.FRIEND_SHOCK_HUE))
+                      "psvr2": theme.PSVR2_HUE,
+                      "coyote": theme.COYOTE_HUE}.get(what, theme.FRIEND_SHOCK_HUE))
 
 
 def identity_icon(what: str, size: int = 20) -> QIcon:
@@ -733,10 +734,26 @@ def _draw_headset(p: QPainter, c: QColor) -> None:
     p.drawArc(QRectF(3.5, 3.0, 13.0, 11.0), 0, 180 * 16)
 
 
+def _draw_coyote(p: QPainter, c: QColor) -> None:
+    """The Coyote: two electrode pads with a pulse running between them.
+    (Drawn here, with the page icons, but an identity: _IDENTITY_DRAW.)"""
+    _stroke(p, c)
+    pulse = QPainterPath(QPointF(5.25, 10.0))
+    for x, y in ((7.5, 10.0), (7.5, 5.0), (10.0, 5.0), (10.0, 15.0),
+                 (12.5, 15.0), (12.5, 10.0), (14.75, 10.0)):
+        pulse.lineTo(QPointF(x, y))
+    p.drawPath(pulse)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QBrush(c))
+    for x in (3.5, 16.5):
+        p.drawEllipse(QPointF(x, 10.0), 1.9, 1.9)
+
+
 _PAGE_DRAW = {"stats": _draw_stats, "sps": _draw_sps, "inspector": _draw_inspector,
               "diagnostics": _draw_diagnostics, "log": _draw_log, "activity": _draw_activity,
               "settings": _draw_gear, "help": _draw_help, "limits": _draw_limits}
 _IDENTITY_DRAW["psvr2"] = _draw_headset
+_IDENTITY_DRAW["coyote"] = _draw_coyote
 
 
 def drawn_icon(what: str, color: str, size: int = 20) -> QIcon:

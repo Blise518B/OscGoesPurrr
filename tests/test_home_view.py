@@ -607,9 +607,10 @@ class TestSafetyInSettings:
     def test_a_button_opens_each_page_that_has_one(self, qapp):
         h = self._SettingsHost(FakeController(), views=("Toys", "PSVR2"))
         links = h._antistuck_links
-        assert set(links) == {"Toys", "Suits", "PSVR2"}
+        assert set(links) == {"Toys", "Suits", "PSVR2", "Coyote"}
         assert not links["Toys"].isHidden() and not links["PSVR2"].isHidden()
         assert links["Suits"].isHidden()            # no suit switched on
+        assert links["Coyote"].isHidden()           # nor the Coyotes
         links["PSVR2"].click()
         assert h.selected == ["PSVR2"]
         h.shown.add("Suits")
@@ -620,6 +621,7 @@ class TestSafetyInSettings:
         h = self._SettingsHost(FakeController())
         tip = h._antistuck_links["Toys"].parentWidget().toolTip()
         assert "Anti-stuck" in tip and "Toys page" in tip and "PSVR2" in tip
+        assert "Coyote page" in tip
 
 
 class TestToysAntiStuck:

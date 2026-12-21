@@ -4,8 +4,9 @@ A loose list of features we want to land, grouped by theme.
 Order within a group is rough priority, not a hard sequence.
 
 **Scope note.** This is the toys-first edition. PiShock / OpenShock, the
-bHaptics and OWO suits, haptic trackers and PSVR2 rumble have come back;
-bringing back the other haptic backends -- DG-Lab Coyote, The Handy -- is
+bHaptics and OWO suits, haptic trackers and PSVR2 rumble have come back,
+and the DG-Lab Coyote is out as a beta (row 29);
+bringing back the last haptic backend -- The Handy -- is
 its own line item, and the seams they were built against are
 all still here (see ARCHITECTURE.md, "How to add a new haptic backend").
 Items below assume the toy path unless they say otherwise.
@@ -59,6 +60,7 @@ Released (in a public release).
 | 26 | [ShockOSC's settings and OGP's behaviours: one set of values](#shockoscs-settings-and-ogps-behaviours-one-set-of-values-m) | M | After 11 | Released in 0.16.0 (merged 2026-11-16) |
 | 27 | [Separate limits for your avatar and for friends](#separate-limits-for-your-avatar-and-for-friends-m) | M | After 25; design to confirm | Released in 0.16.0 (merged 2026-11-17) |
 | 28 | [Sync with others: the newest real change wins](#sync-with-others-the-newest-real-change-wins-s) | S | A modified app could keep the shared cards | Released in 0.16.0 (merged 2026-11-17) |
+| 29 | [DG-Lab Coyote back, two at once](#dg-lab-coyote-back-two-at-once-l) | L | A user asked for two Coyotes | Beta in 0.17.0: probed and tried in the app on one real Coyote (2026-12-16 to 12-21); the limit and two devices not tried yet |
 
 Each one that ships brings the usual along: What's new, README, the
 site and its demo, `ui/page_steps.py`, the web remote where a friend's
@@ -746,6 +748,64 @@ off by default, offered in "What are you here for?" and Settings →
 Features. Its blue, shared with the second toy's colour on Home, is fine.
 "Connect whenever SteamVR runs" starts on once the feature is on, and
 every Settings → Features row shows its page's icon.
+
+#### DG-Lab Coyote back, two at once (L)
+
+**Asked:** bring the Coyote back; a user wants two Coyote 3.0 at once.
+
+**Before:** it lived on `main` only (June 2026), one device, never tried
+on hardware. Read against DG-Lab's published V3 protocol it had three
+faults: it set the strength outright every 100 ms without waiting for the
+device's answer (which also undid the wheel), it showed the pulse period
+as Hz, and it wrote fixed balance values the device keeps for good.
+
+**Built (2026-11-21):** a rewrite against the published protocol --
+ARCHITECTURE.md § `coyote_engine.py` and CLAUDE.md have the rules. Two
+slots, each holding a Coyote the user picked from the ones found, kept by
+its Bluetooth address; the strength stays the device's own (wheel, or the
+page's slider) and contacts move only the pulse intensity; nothing plays
+until the device has said its strength is 0; the soft limit written first;
+rise time; a page of its own, a Home row, `feature_coyote` off by default,
+`OGP/CoyoteConnected` and one per slot; `tools/coyote_probe.py`.
+
+**Probed on a real Coyote (2026-12-16, Blise's, channel A):** it was
+hiding its name (DG-Lab's privacy broadcast; the wheel gesture shows it);
+every set-to-0 is answered, also at 0; the strength is readable; wheel
+clicks are reported; the 100 ms beat holds; output stops at once when
+frames stop and when the link is cut, and after a cut it is back at 0.
+Strength 20 is a comfortable test level. Fixed from it: a slot's Coyote is
+found by its address too, every "nothing found" explains the gesture, and
+the probe takes only a single letter as an answer.
+
+**Released as a beta in 0.17.0** (Blise's ask, 2026-12-21: friends test
+it first): a pinned Beta bar with a big Stop on its page, BETA tags in the
+sidebar and Settings, README, the site's "What it does" and What's new say
+so. The app was tried on Blise's Coyote first (2026-12-16 to 12-21).
+
+**Before the beta ends:**
+- The soft limit on the device (`coyote_probe.py limit`: does it hold, and
+  set your DG-Lab values back afterwards).
+- With two devices: both connect, each keeps its slot across restarts, Swap.
+- What the friends testing it found.
+- A guide page (the link goes to Settings → Features meanwhile) and the
+  site's demo.
+
+**Since:** a channel plays from up to 8 avatar parameters, each a Float
+(Starts at, Sensitivity) or a Bool (While on or Pulse, Intensity, Pulse
+length), the strongest wins (Blise's ask, 2026-12-21).
+
+**Ideas for after** (from the other Coyote projects, 2026-11-21):
+- A zone as a channel's source (touch / penetration × self / others, SPS
+  depth), next to a raw contact.
+- Pulse shapes: named presets, a frequency band a touch moves through,
+  rests built from silent frames.
+- "Rubbing": how fast a contact changes, not how deep it is.
+- SPS depth spread across A and B.
+- A burst from ShockOSC's parameters, with the shockers' rest and run cap.
+- Friends driving a Coyote (their own limits, like the shockers').
+- Reading the strength at connect instead of zeroing it, if the device
+  answers a frame that changes nothing (the probe's `query`).
+- Coyote 2.0 (another protocol: 11-bit strength, one period per 100 ms).
 
 ### Across the app
 

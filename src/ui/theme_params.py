@@ -198,5 +198,39 @@ def params_qss(mode_name: str, v: Dict[str, str]) -> str:
         f'QFrame#paramCard[off="true"] {{ border-color: {PALETTE["grey"][1]}; }}\n'
         f'QPushButton[role="seg"][hue="accent"]:checked {{ background-color: {v["ok_tint"]};'
         f' color: {v["accent"]}; border-color: {v["ok_mid"]}; }}\n'
+        # the Coyote page (ui/views/coyote.py): the test is a box of its own in
+        # the warning colour (filled, never dashed: the sheet has none), so it
+        # never reads as one of the settings;
+        # its button fills while it is held and plays
+        f'QFrame#coyoteTest {{ background-color: {v["warn_tint"]};'
+        f' border: 1px solid {v["warn_mid"]}; border-radius: {v["r_btn"]}px; }}\n'
+        f'QLabel#coyoteTestTitle {{ color: {v["warn"]}; font-weight: 700; }}\n'
+        f'QLabel#coyoteTestHint {{ color: {v["warn"]}; font-size: 11px; }}\n'
+        f'QPushButton#coyoteHold {{ background-color: transparent; color: {v["warn"]};'
+        f' border: 1px solid {v["warn_mid"]}; border-radius: {v["r_btn"]}px;'
+        f' min-height: 34px; font-weight: 600; }}\n'
+        f'QPushButton#coyoteHold:hover {{ border-color: {v["warn"]}; }}\n'
+        f'QPushButton#coyoteHold:pressed, QPushButton#coyoteHold[held="true"] {{'
+        f' background-color: {v["warn"]}; color: {v["ink"]}; border-color: {v["warn"]}; }}\n'
+        f'QPushButton#coyoteHold:disabled {{ color: {v["dim"]}; border-color: {v["line"]}; }}\n'
+        f'QLabel#coyoteStrength {{ color: {v["txt"]}; font-size: 20px; font-weight: 700; }}\n'
+        f'QLabel#coyoteSection {{ color: {v["txt"]}; font-weight: 600; }}\n'
+        f'QPushButton#coyoteStep {{ font-size: 16px; font-weight: 700; padding: 0px; }}\n'
+        # ...and its Beta bar, pinned at the top: "test carefully" in the
+        # warning colour, and the big Stop filled in the danger colour --
+        # outlined while stopped, when it says Resume
+        f'QFrame#coyoteBeta {{ background-color: {v["warn_tint"]};'
+        f' border: 1px solid {v["warn_mid"]}; border-radius: {v["r_btn"]}px; }}\n'
+        f'QLabel#coyoteBetaTitle {{ color: {v["warn"]}; font-size: 14px; font-weight: 700; }}\n'
+        f'QLabel#coyoteBetaLine {{ color: {v["txt"]}; font-size: 12px; }}\n'
+        f'QPushButton#coyoteBigStop {{ background-color: {v["err"]}; color: {v["ink"]};'
+        f' border: 1px solid {v["err"]}; border-radius: {v["r_btn"]}px;'
+        f' min-width: 150px; min-height: 44px; padding: 2px 24px;'
+        f' font-size: 20px; font-weight: 800; letter-spacing: 1px; }}\n'
+        f'QPushButton#coyoteBigStop:hover {{ border-color: {v["txt"]}; }}\n'
+        f'QPushButton#coyoteBigStop[paused="true"] {{ background-color: transparent;'
+        f' color: {v["err"]}; border-color: {v["err_mid"]}; }}\n'
+        f'QPushButton#coyoteBigStop[paused="true"]:hover {{ background-color: {v["err_tint"]};'
+        f' border-color: {v["err"]}; }}\n'
     )
     return "".join(out)

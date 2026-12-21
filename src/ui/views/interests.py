@@ -26,7 +26,7 @@ _WIDTH_PX = 520
 # titles stay in one column.
 FEATURE_ICONS = {"feature_intiface": "toys", "feature_pishock": "shock",
                  "feature_bhaptics": "suits", "feature_owo": "suits", "feature_trackers": "suits",
-                 "feature_psvr2": "psvr2",
+                 "feature_psvr2": "psvr2", "feature_coyote": "coyote",
                  "feature_friends": "friends", "feature_params": "params",
                  "feature_statistics": "stats", "feature_osc_inspector": "inspector"}
 _ICON_PX = 16

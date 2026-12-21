@@ -180,6 +180,10 @@ class OscFacade:
         psvr2 = getattr(self, "_psvr2_on_osc", None)
         if psvr2 is not None:
             psvr2(address)
+        # ...and the Coyotes' contacts.
+        coyote = getattr(self, "_coyote_on_osc", None)
+        if coyote is not None:
+            coyote(address)
         # ...and ShockOSC's settings, kept in step with the Shockers'
         # behaviours (a queue put; shockosc_sync)
         shockosc = getattr(self, "_shockosc_on_osc", None)

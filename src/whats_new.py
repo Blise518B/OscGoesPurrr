@@ -42,6 +42,24 @@ class Release(NamedTuple):
 
 
 RELEASES: Tuple[Release, ...] = (
+    # The Coyote as a beta friends test first (Blise's ask, 2026-12-21:
+    # "test carefully", with a big stop button at the top). It is off by
+    # default, so the window says where to switch it on.
+    Release("0.17.0", (
+        Item("DG-Lab Coyote e-stim - a beta",
+             "One or two Coyote 3.0 over Bluetooth, played from your avatar's "
+             "parameters. New, so test carefully. Switch it on in Settings → "
+             "Features.",
+             "features", icon="coyote"),
+        Item("A big Stop at the top",
+             "It stays at the top of the Coyote page while you scroll, and sets "
+             "every strength to 0 until you press Resume.",
+             icon="coyote"),
+        Item("The strength is the Coyote's own",
+             "The wheel sets it; your avatar only plays it. Every connection "
+             "starts at 0, and OGP only connects a Coyote you picked.",
+             icon="coyote"),
+    )),
     # Friends' reviews, built and merged 2026-11-14 (docs/ROADMAP.md § "Next
     # up"): one item per area, because the window doesn't scroll and takes
     # the height of its tallest page (16 items, one per feature, made it

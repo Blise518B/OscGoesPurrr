@@ -544,10 +544,10 @@ class TestWiredIntoTheApp:
         import main
         assert issubclass(main.OscGoesPurrrApp, PresenceFacade)
         src = inspect.getsource(main.OscGoesPurrrApp)
-        # Toys arriving and leaving, a suit's, the hub's and the PSVR2
-        # headset's state, the link coming up, an avatar loading, a toy
-        # deleted or a feature switched, and quitting.
-        assert src.count("self.presence_on_devices_changed()") == 5
+        # Toys arriving and leaving, a suit's, the hub's, the PSVR2
+        # headset's and the Coyotes' state, the link coming up, an avatar
+        # loading, a toy deleted or a feature switched, and quitting.
+        assert src.count("self.presence_on_devices_changed()") == 6
         assert src.count("self.presence_send_all()") == 2
         assert "self.presence_shutdown()" in src
         assert src.count("self.presence_sync()") == 2

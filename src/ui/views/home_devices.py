@@ -67,7 +67,7 @@ BRAND_ICONS_DIR = Path(_theme.asset_dir()) / "brand_icons"
 # (ui/icons.identity_icon): the PSVR2 headset, whose software side is a
 # community project (PSVR2Toolkit) rather than the headset's maker -- and
 # the headset's icon is the same everywhere it is named.
-_DRAWN = frozenset({"psvr2"})
+_DRAWN = frozenset({"psvr2", "coyote"})
 
 
 # ----------------------------------------------------------------------
@@ -187,6 +187,29 @@ def psvr2_row(st: Dict[str, Any]) -> Dict[str, Any]:
         summary = st.get("last_error") or "Not connected"
     return _row(connected, not st.get("paused"), summary,
                 None if connected else ("OFFLINE", "idle"), None, "psvr2")
+
+
+def coyote_row(st: Dict[str, Any]) -> Dict[str, Any]:
+    """The Coyotes' row from get_coyote_status(): one row for both slots.
+    Connected = at least one Coyote is; the summary says how many and each
+    one's battery."""
+    slots = [s for s in (st.get("slots") or []) if s.get("connected")]
+    connected = bool(slots)
+    if connected:
+        parts = []
+        for s in slots:
+            battery = s.get("battery")
+            parts.append(f"Coyote {int(s.get('slot', 0)) + 1}"
+                         + (f" {int(battery)} %" if battery is not None else ""))
+        summary = "Bluetooth · " + ", ".join(parts)
+    elif not st.get("available", True):
+        summary = st.get("last_error") or "Bluetooth unavailable"
+    elif st.get("scanning"):
+        summary = "Looking for Coyotes…"
+    else:
+        summary = st.get("last_error") or "Not connected"
+    return _row(connected, not st.get("paused"), summary,
+                None if connected else ("OFFLINE", "idle"), None, "coyote")
 
 
 # ----------------------------------------------------------------------

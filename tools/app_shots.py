@@ -585,8 +585,8 @@ class DemoController:
     is_debugging_osc = False
     FEATURE_KEYS = ("feature_osc_inspector", "feature_intiface", "feature_osc_router_518",
                     "feature_statistics", "feature_pishock", "feature_bhaptics",
-                    "feature_owo", "feature_trackers", "feature_psvr2", "feature_friends",
-                    "feature_params")
+                    "feature_owo", "feature_trackers", "feature_psvr2", "feature_coyote",
+                    "feature_friends", "feature_params")
 
     def __init__(self):
         import body_map
@@ -609,6 +609,8 @@ class DemoController:
             "feature_psvr2": False,
         }
         self.settings.update({k: True for k in self.FEATURE_KEYS})
+        # ...and no Coyote row either (its page renders: shots.page("Coyote"))
+        self.settings["feature_coyote"] = False
         self.strength = 0.7
         self.output_off = False
         self.sleep = False
@@ -1230,6 +1232,73 @@ class DemoController:
 
     def get_psvr2_contact_found(self):
         return True
+
+    # ---- DG-Lab Coyotes ------------------------------------------------------
+    def get_coyote_antistuck(self):
+        import antistuck
+        return dict(self.__dict__.get("coyote_antistuck") or antistuck.DEFAULTS)
+
+    def set_coyote_antistuck(self, **changes):
+        import antistuck
+        self.coyote_antistuck = antistuck.changed(self.get_coyote_antistuck(), **changes)
+
+    def _coyote_slots(self):
+        """One Coyote in slot 1 -- channel A on a thigh contact (a Float)
+        and a boop (a Bool that pulses), B on the other thigh; slot 2
+        empty."""
+        slots = self.__dict__.get("_demo_coyote")
+        if slots is None:
+            from settings.coyote import clean_slots
+            slots = clean_slots([{"address": "C1:5A:22:9E:40:7B", "channels": {
+                "A": {"enabled": True, "limit": 60, "sources": [
+                    {"id": "p1", "parameter": "Contact/ThighL", "kind": "float",
+                     "threshold": 0.05},
+                    {"id": "p2", "parameter": "Boop/Nose", "kind": "bool",
+                     "mode": "burst", "level": 80, "burst_s": 0.5}]},
+                "B": {"enabled": True, "limit": 60, "hz": 40, "sources": [
+                    {"id": "p1", "parameter": "Contact/ThighR", "kind": "float"}]}}}])
+            for name, strength in (("A", 24), ("B", 18)):
+                slots[0]["channels"][name].update(strength=strength, want=None,
+                                                  zeroing=False)
+            for ch in slots[1]["channels"].values():
+                ch.update(strength=None, want=None, zeroing=False)
+            self._demo_coyote = slots
+        return slots
+
+    def get_coyote_status(self):
+        slots = self._coyote_slots()
+        return {"feature": self.get_feature_enabled("feature_coyote"),
+                "available": True, "connected": True, "wanted": True, "paused": False,
+                "scanning": False, "last_error": "", "auto_connect": False,
+                "antistuck": self.get_coyote_antistuck(), "output_off": False,
+                # a second one switched on nearby, not picked yet
+                "found": [{"address": "D7:0E:91:3C:5F:12", "name": "47L121000",
+                           "rssi": -58}],
+                "slots": [{"slot": 0, "address": slots[0]["address"], "name": "47L121000",
+                           "connected": True, "battery": 82, "feedback": True,
+                           "channels": slots[0]["channels"]},
+                          {"slot": 1, "address": "", "name": "", "connected": False,
+                           "battery": None, "feedback": False,
+                           "channels": slots[1]["channels"]}]}
+
+    def set_coyote_channel(self, slot, channel, changes):
+        self._coyote_slots()[slot]["channels"][channel].update(changes or {})
+
+    def set_coyote_source(self, slot, channel, sid, changes, guess_kind=False):
+        for src in self._coyote_slots()[slot]["channels"][channel]["sources"]:
+            if src["id"] == sid:
+                src.update(changes or {})
+
+    def get_coyote_live(self):
+        quiet = {"strength": 0.0, "level": 0.0, "out": 0.0, "testing": False, "sources": {}}
+        return [{"A": {"strength": 0.46, "level": 0.43, "out": 43.0, "testing": False,
+                       "sources": {"p1": {"value": 0.51, "level": 0.46},
+                                   "p2": {"value": 0.0, "level": 0.0}}},
+                 "B": dict(quiet)}, {"A": dict(quiet), "B": dict(quiet)}]
+
+    def get_coyote_sources_found(self, slot, channel):
+        return {src["id"]: (True if src["parameter"] else None)
+                for src in self._coyote_slots()[slot]["channels"][channel]["sources"]}
 
     def _demo_trackers(self):
         """Two Vive Trackers with a Haptic Pancake placed by their SteamVR

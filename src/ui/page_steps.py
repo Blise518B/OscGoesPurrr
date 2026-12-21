@@ -90,6 +90,14 @@ STEPS = {
         Step("Feel it", "Silent? It needs a jailbreak.", "Feel it"),
         Step("Set the rumble band", "Slow thump to fast buzz.", ("Lowest", "Highest")),
     ),
+    "Coyote": (
+        Step("Press Connect, pick yours", "Switched on, DG-Lab app closed.", "Connect"),
+        Step("Stop is always up here", "A beta: test carefully.", "Stop / Resume"),
+        Step("Hold the test button", "Silent at first: the strength is 0.", "Hold to feel"),
+        Step("Turn the strength up", "Slowly. The wheel, or − and +.", "Strength"),
+        Step("Add your avatar's parameter", "A contact, a PhysBone, a toggle.",
+             "Add parameter"),
+    ),
     "My Avatar Remote": (
         Step("Wear your avatar", "Its board opens by itself.", "Avatar name"),
         Step("Build a board", "Toggles, buttons and sliders.", "Outfit"),

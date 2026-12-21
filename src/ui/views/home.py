@@ -47,6 +47,7 @@ from ui.views.avatar_menu import has_menu as _has_menu, links_html as _menu_link
 from ui.views.home_devices import (
     HomeDeviceRow as _HomeDeviceRow, ListDivider as _ListDivider,
     bhaptics_row as _bhaptics_row, owo_row as _owo_row,
+    coyote_row as _coyote_row,
     psvr2_row as _psvr2_row, shockers_row as _shockers_row,
 )
 from ui.views import shocker_switches as _switches
@@ -101,6 +102,8 @@ class HomeMixin:
 
     # The page the PSVR2 headset's row opens.
     _PSVR2_PAGE = "PSVR2"
+    # ...and the Coyotes' row.
+    _COYOTE_PAGE = "Coyote"
 
     # ----------------------------------------------------------
     # View construction
@@ -261,6 +264,13 @@ class HomeMixin:
                            else c.psvr2_stop_all()),
             on_share=lambda _on: None,
             apply_dot=self._apply_connect_dot, parent=inner)
+        coyote = _HomeDeviceRow(
+            "Coyote", _theme.COYOTE_HUE, "coyote", "",
+            on_open=lambda: self.select_view(self._COYOTE_PAGE),
+            on_power=after(lambda on: c.coyote_resume() if on
+                           else c.coyote_stop_all()),
+            on_share=lambda _on: None,
+            apply_dot=self._apply_connect_dot, parent=inner)
 
         self._explain(shockers.bar, "Shockers",
             "Your shocker hub and the shockers it reports. Click the bar to "
@@ -296,11 +306,22 @@ class HomeMixin:
             "it still until you switch it on again, even after a restart. "
             "It stays connected, and its other settings stay as they are.")
 
+        self._explain(coyote.bar, "Coyote",
+            "Your DG-Lab Coyotes, one or two, over Bluetooth. Click the bar "
+            "to open the page where you connect them, set the strength and "
+            "pick the contacts.")
+        self._explain(coyote.power, "On / Off",
+            "Your Coyotes for everyone. Off silences every channel and sets "
+            "its strength to 0 now, and keeps it there until you switch it "
+            "on again, even after a restart. They stay connected. On again, "
+            "the strength is still 0: turn it up on the Coyote page or the "
+            "wheel.")
+
         # The small dividers above the ones that aren't connected, at the
         # bottom of the list.
         self._home_shockers_divider = _ListDivider("Shockers", parent=inner)
         self._home_suits_divider = _ListDivider("Haptic suits", parent=inner)
-        for w in (shockers, bhaptics, owo, psvr2,
+        for w in (shockers, bhaptics, owo, psvr2, coyote,
                   self._home_shockers_divider, self._home_suits_divider):
             w.setVisible(False)
             self._style_root(w)
@@ -318,6 +339,7 @@ class HomeMixin:
         self._home_bhaptics_row = bhaptics
         self._home_owo_row = owo
         self._home_psvr2_row = psvr2
+        self._home_coyote_row = coyote
         self._home_rows_on = set()
         self._home_rows_key = None
 
@@ -345,6 +367,10 @@ class HomeMixin:
         if callable(psvr2) and on("feature_psvr2"):
             self._home_psvr2_row.set_state(_psvr2_row(psvr2()))
             rows_on.add(self._home_psvr2_row)
+        coyote = getattr(c, "get_coyote_status", None)
+        if callable(coyote) and on("feature_coyote"):
+            self._home_coyote_row.set_state(_coyote_row(coyote()))
+            rows_on.add(self._home_coyote_row)
         self._home_rows_on = rows_on
         # Move rows only when one comes, goes or (dis)connects; the toy
         # list re-asks _toy_list_rows itself whenever it changes.
@@ -360,7 +386,7 @@ class HomeMixin:
 
     def _home_rows(self) -> tuple:
         return (self._home_shockers_row, self._home_bhaptics_row, self._home_owo_row,
-                self._home_psvr2_row)
+                self._home_psvr2_row, self._home_coyote_row)
 
     def _home_toys_on(self) -> bool:
         get = getattr(self.controller, "get_feature_enabled", None)

@@ -1,28 +1,33 @@
-"""Draw the OGP VRChat group's banner, icon and gallery into docs/vrchat-group/.
+"""Draw the OGP VRChat group's banner, nameplate banner, icon and gallery
+into docs/vrchat-group/.
 
-  banner.png   2000 x 1125, the group's banner (vrchat.com -> the group ->
-               Banner; VRC+ needed to change it)
-  icon.png     1024 x 1024, the group's icon; VRChat shows it as a circle
+  banner.png     2000 x 1125, the group's banner (vrchat.com -> the group ->
+                 Banner; VRC+ needed to change it)
+  nameplate.png  2048 x 385, the Group Nameplate Banner, for the separate
+                 nameplate-only upload, in its Anchored mode (see below)
+  icon.png       1024 x 1024, the group's icon; VRChat shows it as a circle
   gallery-<n>-<page>.png
-               1920 x 1080, for the group's gallery: the real app, rendered
-               headless on demo data (tools/app_shots.py) -- first every page
-               fanned out under the slogan, then a page a card with its
-               steps (ui/page_steps.py) ringed and pointed at
+                 1920 x 1080, for the group's gallery: the real app,
+                 rendered headless on demo data (tools/app_shots.py) --
+                 first every page fanned out under the slogan, then a page
+                 a card with its steps (ui/page_steps.py) ringed and
+                 pointed at
 
 VRChat shows the one 16:9 banner in many crops, and the new nameplates
-(open beta 1878, July 2026) moved all of them. VRChat's own template is
-still a draft ("NOT FINAL", attached to feedback post 1878 on 2026-08-06);
-its zones are measured from that image below, next to the live client's,
-measured in game by the community tool the VRChat wiki links
-(tokage-lab.com's Group Banner Creator). The guides from 2023 are for the
-old nameplates. On the 2000 x 1125 canvas:
+(open beta 1878, July 2026) moved all of them. VRChat's template for it,
+"GroupBannerTemplate 16x9" -- a draft on feedback post 1878 on 2026-08-06,
+"the live template" since the developer update of 2026-09-10 -- is measured
+below, next to the live client's, measured in game by the community tool
+the VRChat wiki links (tokage-lab.com's Group Banner Creator). The guides
+from 2023 are for the old nameplates. On the 2000 x 1125 canvas:
 
-  nameplate, menu closed   VRChat's "always shown" dome, x 466-1534,
-                           y 323-551; a long name can crop its top to 405
-  nameplate, menu open     x 311-1688, y 323-551
-  nameplate, long name     "sometimes": the full width, y 322-790, but
-                           never the arch behind the plate (x 496-1502,
-                           y 553-790)
+  nameplate, menu closed   VRChat's "always visible" dome, x 475-1523,
+                           y 327-551; a long name can crop its top to 408
+  nameplate, menu open     x 321-1677, y 327-551
+  nameplate, long name     the August draft's "sometimes": the full width,
+                           y 322-790, but never the arch behind the plate
+                           (x 496-1502, y 553-790); the live template calls
+                           everything outside the plate bleed
   group page in game       the full width, y 394-731, dimmed to 75 %
   compact card in game     the full width, y 158 down
   website                  the whole image (the group list at 256 x 144);
@@ -30,11 +35,26 @@ old nameplates. On the 2000 x 1125 canvas:
                            to fit, the bottom third under its title bar
 
 So the name sits where every nameplate shows it (inside the dome, below
-405 and above the live client's 534), the tagline and the three things OGP
+408 and above the live client's 534), the tagline and the things OGP
 drives under it, where only the group pages show them, and the icon above,
-which only the website and the compact card show. When VRChat publishes
-the final template (or the nameplate-only upload it promised), change the
-zones here and re-run.
+which only the website and the compact card show.
+
+The nameplate's own image (developer update of 2026-11-19: the slot is
+"almost here"; a group without one keeps the banner's crops above) has two
+modes. Centered crops it like the banner's dome. Anchored pins its
+bottom-left corner to the plate's and never scales it, so a longer plate
+shows more of it, to the right and above -- the same on every nameplate.
+Its template, 2048 x 385, measured:
+
+  always visible           x 0-686, y 85-230, both top corners rounded
+  plate expanded           x 0-1388, y 0-230
+  long names               the rest of y 0-230 (x 1388-2048)
+  bleed                    below 230: "avoid important elements"
+
+So the icon and the name fill the always-visible corner, the tagline sits
+beside them where an expanded plate shows it, and the things OGP drives
+follow as icons, which only long names show. When VRChat moves a zone,
+change it here and re-run.
 
 Uploads must be under 10 MB and are scaled down above 2048 px.
 
@@ -59,12 +79,12 @@ os.environ["OGP_UI_MODE"] = "neon"
 os.environ["QT_ENABLE_HIGHDPI_SCALING"] = "0"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import make_app_icon as icon  # noqa: E402  (sets the offscreen platform)
-import make_menu_icons as menu  # noqa: E402  (points offscreen Qt at the system fonts)
+import make_menu_icons  # noqa: E402,F401  (points offscreen Qt at the system fonts)
 import make_site_images as site  # noqa: E402
 
 from PIL import Image, ImageDraw, ImageFilter  # noqa: E402
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt  # noqa: E402
-from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QImage,  # noqa: E402
+from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage,  # noqa: E402
                            QPainter, QPainterPath, QPainterPathStroker, QPen,
                            QRadialGradient)
 
@@ -73,7 +93,6 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 import app_shots  # noqa: E402
 from ui import icons as ui_icons  # noqa: E402
 from ui import page_steps  # noqa: E402
-from ui import theme as ui_theme  # noqa: E402
 from version import VERSION  # noqa: E402
 
 T = icon.T
@@ -82,14 +101,17 @@ W, H = 2000, 1125
 ICON = 1024
 URL = "blise518b.github.io/OscGoesPurrr"
 FACTS = "Free & open source  ·  Windows & Linux  ·  " + URL
-# the three things OGP drives, each with its one icon (ui.icons)
-CHIPS = (("toys", "Toys"), ("shock", "Shockers"), ("params", "Avatar Remote"))
+# what OGP drives, each with its one icon (ui.icons) -- the banner's chips
+# (PSVR2 left out: six don't fit under the name at a readable size)
+CHIPS = (("toys", "Toys"), ("shock", "Shockers"), ("suits", "Suits"),
+         ("friends", "Friends"), ("params", "Avatar Remote"))
 
-# VRChat's draft template, measured from its image: (x0, y0, x1, y1, rx, ry),
+# VRChat's live template, measured from its image: (x0, y0, x1, y1, rx, ry),
 # a box whose top corners are quarter ellipses.
-DOME = (466, 323, 1534, 551, 320, 228)        # nameplate, menu closed
-EXPANDED = (311, 323, 1688, 551, 48, 48)      # nameplate, menu open
-LONG_NAME_Y = 405                             # a long name can crop the dome to here
+DOME = (475, 327, 1523, 551, 240, 224)        # nameplate, menu closed
+EXPANDED = (321, 327, 1677, 551, 48, 48)      # nameplate, menu open
+LONG_NAME_Y = 408                             # a long name can crop the dome to here
+# The August draft's (the live template has only bleed outside the plate)
 BAND = (0, 322, W, 790)                       # nameplate, "sometimes shown"
 ARCH = (496, 553, 1502, 790, 264, 237)        # behind the plate: never shown
 # The live client, measured in game.
@@ -100,6 +122,14 @@ GROUP_PAGE_DIM = 0.75
 COMPACT_TOP = 158                             # in-game compact card
 LIST_THUMB = (256, 144)                       # the website's group list
 
+# The nameplate's own image, Anchored mode: its template, measured
+NW, NH = 2048, 385
+NP_ALWAYS = (0, 85, 686, 230, 146, 145)       # always visible
+NP_EXPANDED = (0, 0, 1388, 230, 49, 49)       # while the plate is expanded
+NP_BOTTOM = 230                               # bleed below: never shown
+# everything OGP drives, as icons, where only long names show them
+NP_THINGS = ("toys", "shock", "suits", "psvr2", "friends", "params")
+
 GW, GH = 1920, 1080
 SHOT = (1240, 880)       # the app window as rendered (880 high: the sidebar fits
                          # without a scrollbar, Toys and Log included) ...
@@ -109,13 +139,16 @@ BAR = 40                 # the title bar drawn over it
 RADIUS = 14              # the window's corners
 COLUMN_X = 110           # the text column's left edge, and the footer's
 # The gallery after the overview, a card a page: (file, page, art, kicker,
-# headline, what to do on the page first). The arrows are the page's steps
-# in ui/page_steps.py.
+# headline, what to do on the page first -- "open a chain", or a feature
+# switch the demo keeps off, on for this card only). The arrows are the
+# page's steps in ui/page_steps.py.
 SHOTS = (
     ("toys", "Toys", "toys", "TOYS", "Your avatar's touches, on your toys.", "open a chain"),
     ("friends", "Friends", "friends", "FRIENDS", "Hand your friends the remote.", None),
     ("shockers", "Shockers", "shock", "SHOCKERS", "PiShock and OpenShock, straight over USB.", None),
-    ("suits", "Suits", "suits", "SUITS", "bHaptics and OWO feel the same touch.", None),
+    ("suits", "Suits", "suits", "SUITS",
+     "bHaptics, OWO and haptic trackers feel the same touch.", None),
+    ("psvr2", "PSVR2", "psvr2", "PSVR2", "Your PSVR2 headset rumbles with it.", "feature_psvr2"),
     ("avatar-remote", "Avatar Remote", "params", "AVATAR REMOTE",
      "Your avatar's toggles, on one board.", None),
 )
@@ -130,7 +163,7 @@ FAN = (
 )
 # The overview's chips: everything OGP drives, each in its one icon
 FAN_CHIPS = (("toys", "Toys"), ("shock", "Shockers"), ("suits", "Suits"),
-             ("friends", "Friends"), ("params", "Avatar Remote"))
+             ("psvr2", "PSVR2"), ("friends", "Friends"), ("params", "Avatar Remote"))
 
 
 def top_rounded(x0, y0, x1, y1, rx, ry) -> QPainterPath:
@@ -322,12 +355,17 @@ def draw_banner(title: str, body: str) -> Image.Image:
     under = under_zone()
     g.fillPath(fitted_line(body, site.TAGLINE, 584, under, 50), QColor(T.NEON["txt"]))
 
+    # the chips as large as fit under the tagline, their row's middle at 683
     f = QFont(body)
-    f.setPixelSize(32)
-    chip_h, chip_gap, chip_y = 62, 26, 652
-    widths = [_chip_width(label, f, chip_h) for _, label in CHIPS]
-    row = sum(widths) + chip_gap * (len(widths) - 1)
-    if not under.contains(QRectF((W - row) / 2 - 12, chip_y - 12, row + 24, chip_h + 24)):
+    for px in range(32, 21, -1):
+        f.setPixelSize(px)
+        chip_h, chip_gap = round(px * 1.94), round(px * 0.65)
+        chip_y = 683 - chip_h / 2
+        widths = [_chip_width(label, f, chip_h) for _, label in CHIPS]
+        row = sum(widths) + chip_gap * (len(widths) - 1)
+        if under.contains(QRectF((W - row) / 2 - 12, chip_y - 12, row + 24, chip_h + 24)):
+            break
+    else:
         raise SystemExit("the chips do not fit under the name")
     x = (W - row) / 2
     for (what, label), width in zip(CHIPS, widths):
@@ -346,6 +384,95 @@ def draw_banner(title: str, body: str) -> Image.Image:
     # above every nameplate (the highest starts at 314), clear of the card's top
     mark = icon.render(130, title)
     out.alpha_composite(mark, ((W - mark.width) // 2, 174))
+    return out.convert("RGB")
+
+
+def _np_lockup(family: str, zone: QPainterPath, margin: float = 16):
+    """The icon and "OscGoesPurrr" side by side, the largest that fits
+    `zone` with `margin` to spare (in the footer's proportions), centred
+    across it and as near its middle row as it fits: (icon size, icon's
+    top-left, the wordmark's path in place)."""
+    zr = zone.boundingRect()
+    best = None
+    for px in range(40, 200, 2):
+        word = _wordmark(family, px)
+        br = word.boundingRect()
+        size = round(px * 1.53)
+        gap = px * 0.37
+        total = size + gap + br.width()
+        x = zr.center().x() - total / 2
+        fits = []
+        for dy in range(-50, 51):
+            cy = zr.center().y() + dy
+            mark = QRectF(x, cy - size / 2, size, size)
+            w = word.translated(x + size + gap - br.left(), cy - br.center().y())
+            if (zone.contains(mark.adjusted(-margin, -margin, margin, margin))
+                    and _fits(w, zone, margin)):
+                fits.append((abs(dy), size, mark.topLeft(), w))
+        if not fits:
+            break
+        best = min(fits, key=lambda f: f[0])[1:]
+    if best is None:
+        raise SystemExit("the name does not fit the nameplate's always-visible corner")
+    return best
+
+
+def draw_nameplate(title: str, body: str) -> Image.Image:
+    """The nameplate's own image, for its Anchored mode: OGP's icon and
+    name in the corner every plate shows, the tagline beside them for an
+    expanded plate, everything OGP drives as icons for long names."""
+    always = top_rounded(*NP_ALWAYS)
+    size, at, name = _np_lockup(title, always)
+    cy = at.y() + size / 2
+    base = _qimage(NW, NH, QColor(T.NEON["bg"]))
+    g = _painter(base)
+    dot = QColor(T.NEON["line"])
+    dot.setAlpha(34)
+    g.setPen(Qt.NoPen)
+    g.setBrush(dot)
+    for y in range(20, NH, 40):
+        for x in range(20, NW, 40):
+            g.drawEllipse(QPointF(x, y), 1.6, 1.6)
+    _glow(g, always.boundingRect().center().x() + 60, cy, 900, 200, 235)
+    g.end()
+
+    lit = _qimage(NW, NH)
+    g = _painter(lit)
+    g.fillPath(name, QColor(T.NEON["accent"]))
+    g.end()
+    glow = _blurred(_pil(lit), 14, 0.45)
+
+    top = _qimage(NW, NH)
+    g = _painter(top)
+    g.fillPath(name, QColor(T.NEON["accent"]))
+    # the tagline in the expanded plate, on the name's middle row
+    left = NP_ALWAYS[2] + 48
+    room = NP_EXPANDED[2] - 40 - left
+    f = QFont(body)
+    for px in range(50, 23, -1):
+        f.setPixelSize(px)
+        if QFontMetricsF(f).horizontalAdvance(site.TAGLINE) <= room:
+            break
+    g.setFont(f)
+    g.setPen(QColor(T.NEON["txt"]))
+    g.drawText(QRectF(left, cy - 40, room, 80), Qt.AlignLeft | Qt.AlignVCenter, site.TAGLINE)
+    # what OGP drives, each in its one icon and colour, past the expanded plate
+    icon_px, step = 52, 100
+    x = NP_EXPANDED[2] + (NW - NP_EXPANDED[2] - step * (len(NP_THINGS) - 1) - icon_px) / 2
+    for what in NP_THINGS:
+        draw, colour = _feature_art(what)
+        g.save()
+        g.translate(x, cy - icon_px / 2)
+        g.scale(icon_px / 20.0, icon_px / 20.0)
+        draw(g, QColor(colour))
+        g.restore()
+        x += step
+    g.end()
+
+    out = _pil(base)
+    out.alpha_composite(glow)
+    out.alpha_composite(_pil(top))
+    out.alpha_composite(icon.render(size, title), (round(at.x()), round(at.y())))
     return out.convert("RGB")
 
 
@@ -383,56 +510,10 @@ def draw_icon(title: str) -> Image.Image:
 # The gallery: the real app, a page a card
 # ---------------------------------------------------------------------------
 
-def _draw_friends(p: QPainter, c: QColor) -> None:
-    """Friends: the two people of the VRChat menu's Friends icon
-    (tools/make_menu_icons.py), in the app icons' line width -- the app
-    has no icon of its own for them."""
-    k = 20.0 / menu.SIZE
-    p.save()
-    p.scale(k, k)
-    for cx, cy, s, colour in ((330, 250, 0.8, c), (210, 290, 0.95, QColor(T.NEON["txt"]))):
-        p.setPen(QPen(colour, 1.5 / k, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.setBrush(Qt.NoBrush)
-        p.drawEllipse(QPointF(cx, cy - 70 * s), 62 * s, 62 * s)
-        path = QPainterPath(QPointF(cx - 130 * s, cy + 150 * s))
-        path.cubicTo(QPointF(cx - 130 * s, cy + 20 * s), QPointF(cx + 130 * s, cy + 20 * s),
-                     QPointF(cx + 130 * s, cy + 150 * s))
-        p.drawPath(path)
-    p.restore()
-
-
-def _draw_suit(p: QPainter, c: QColor) -> None:
-    """A haptic vest with its motors, on the app icons' 20-unit grid --
-    only the gallery draws one; the app has no suit icon."""
-    ui_icons._stroke(p, c)
-    vest = QPainterPath(QPointF(5.5, 2.0))
-    vest.quadTo(QPointF(6.4, 5.6), QPointF(4.3, 7.4))
-    vest.lineTo(QPointF(4.3, 16.8))
-    vest.quadTo(QPointF(4.3, 18.0), QPointF(5.5, 18.0))
-    vest.lineTo(QPointF(14.5, 18.0))
-    vest.quadTo(QPointF(15.7, 18.0), QPointF(15.7, 16.8))
-    vest.lineTo(QPointF(15.7, 7.4))
-    vest.quadTo(QPointF(13.6, 5.6), QPointF(14.5, 2.0))
-    vest.lineTo(QPointF(12.6, 2.0))
-    vest.lineTo(QPointF(10.0, 7.6))
-    vest.lineTo(QPointF(7.4, 2.0))
-    vest.closeSubpath()
-    p.drawPath(vest)
-    p.drawLine(QPointF(10.0, 7.6), QPointF(10.0, 18.0))
-    p.setPen(Qt.NoPen)
-    p.setBrush(QBrush(c))
-    for x, y in ((7.2, 10.8), (12.8, 10.8), (7.2, 14.4), (12.8, 14.4)):
-        p.drawEllipse(QPointF(x, y), 1.05, 1.05)
-
-
 def _feature_art(key: str):
-    """(draw, colour) for a gallery card's icon: the app's own where it has
-    one, in the same colour as everywhere else."""
-    if key in ui_icons._IDENTITY_DRAW:
-        return ui_icons._IDENTITY_DRAW[key], ui_icons.identity_color(key)
-    if key == "friends":
-        return _draw_friends, ui_theme.hue("cyan")      # the menu's friends hue
-    return _draw_suit, ui_theme.hue(ui_theme.SUITS_HUE)
+    """(draw, colour) for one of the things OGP drives: the app's own icon
+    (ui.icons), in the same colour as everywhere else."""
+    return ui_icons._IDENTITY_DRAW[key], ui_icons.identity_color(key)
 
 
 _WRAP = Qt.TextWordWrap | Qt.AlignLeft | Qt.AlignTop
@@ -531,12 +612,17 @@ def _footer(canvas: Image.Image, title: str, body: str, slogan: bool = True) -> 
     canvas.alpha_composite(icon.render(58, title), (COLUMN_X, GH - 122))
 
 
-def _arrow(g: QPainter, start: QPointF, end: QPointF, colour: QColor) -> None:
+def _arrow(g: QPainter, start: QPointF, end: QPointF, colour: QColor,
+           from_above: bool = False) -> None:
     """A curved arrow from a step's words to its control, on a dark edge so
-    it reads over the screenshot."""
+    it reads over the screenshot -- arriving level, or `from_above`, down
+    onto the control's top."""
     dx = end.x() - start.x()
     c1 = QPointF(start.x() + dx * 0.5, start.y())
-    c2 = QPointF(end.x() - dx * 0.5, end.y())
+    if from_above:
+        c2 = QPointF(end.x(), end.y() - max(60.0, abs(end.y() - start.y()) * 1.5))
+    else:
+        c2 = QPointF(end.x() - dx * 0.5, end.y())
     shaft = QPainterPath(start)
     shaft.cubicTo(c1, c2, end)
     edge = QColor(T.NEON["bg"])
@@ -567,28 +653,63 @@ def _badge(g: QPainter, centre: QPointF, radius: float, n: int, colour: QColor) 
                Qt.AlignCenter, str(n))
 
 
-# A card's window grows to show every step's control, up to this tall.
+# A card's window grows to show every step's control, up to this tall ...
 TALLEST_SHOT = 1600
+# ... and past this much growing, the page is scrolled first, its highest
+# step's control brought up to near the top (the page's title goes)
+SCROLL_PAST = 400
 
 
-def _room_for_steps(shots, page: str, steps) -> int:
-    """How much taller than SHOT the window has to be for every step's
-    control on the page to be in the shot at once -- the Suits page's
-    bHaptics card sits under her body, My Avatar Remote's Height box under
-    the board -- or 0. (The card then shows the window a little smaller.)
-    Controls outside the page (the sidebar's) are always in it."""
+def _fit_steps(shots, page: str, steps):
+    """(scroll, grow): where to scroll the page and how much taller than
+    SHOT the window has to be for every step's control on the page to be
+    in the shot at once -- the Suits page's bHaptics card sits far under
+    her body, My Avatar Remote's Height box under the board. (The card
+    then shows the window a little smaller.) Controls outside the page (the
+    sidebar's) are always in it."""
     area = shots.ui.views[page]
     inner = area.widget() if hasattr(area, "widget") else None
     if inner is None:
-        return 0
-    lowest = 0
+        return 0, 0
+    tops, bottoms = [], []
     for step in steps:
         for t in ((step.target,) if isinstance(step.target, str) else step.target):
             w = shots._find(page, t)
             if w is not None and inner.isAncestorOf(w):
-                lowest = max(lowest, w.mapTo(inner, QPoint(0, 0)).y() + w.height())
-    grow = lowest + 16 - area.verticalScrollBar().value() - area.viewport().height()
-    return max(0, min(grow, TALLEST_SHOT - SHOT[1]))
+                y = w.mapTo(inner, QPoint(0, 0)).y()
+                tops.append(y)
+                bottoms.append(y + w.height())
+    if not bottoms:
+        return 0, 0
+    view = area.viewport().height()
+    scroll = 0
+    if max(bottoms) + 16 - view > SCROLL_PAST:
+        scroll = max(0, min(tops) - 24)
+    grow = max(bottoms) + 16 - scroll - view
+    return scroll, max(0, min(grow, TALLEST_SHOT - SHOT[1]))
+
+
+def _blocked(ring: QRectF, others, x0: float, x1: float) -> bool:
+    """Whether a level arrow at `ring`'s middle row from x0 to x1 would
+    cross another step's ring."""
+    lane = QRectF(min(x0, x1), ring.center().y() - 2, abs(x1 - x0), 4)
+    return any(o is not ring and o.intersects(lane) for o in others)
+
+
+def _route(ring: QRectF, rings, left_edge: float, right_edge: float):
+    """(side, from_above) for a step's arrow: the side nearer its control,
+    unless an arrow from there would cross another step's ring and one from
+    the other side wouldn't; blocked both ways, it comes down onto the
+    ring's top from the nearer side."""
+    near = "L" if ring.center().x() < GW / 2 else "R"
+    far = "R" if near == "L" else "L"
+    clear = {"L": not _blocked(ring, rings, left_edge, ring.left()),
+             "R": not _blocked(ring, rings, ring.right(), right_edge)}
+    if clear[near]:
+        return near, False
+    if clear[far]:
+        return far, False
+    return near, True
 
 
 def draw_shot(spec, shots, title: str, body: str) -> Image.Image:
@@ -597,15 +718,21 @@ def draw_shot(spec, shots, title: str, body: str) -> Image.Image:
     control it is about -- on the nearer side -- pointing at it, which glows."""
     _, page, art, kicker, headline, first = spec
     colour = QColor(_feature_art(art)[1])
+    switched = first if first and first.startswith("feature_") else None
+    if switched:                  # off in the demo: on for this card only
+        shots.controller.set_feature_enabled(switched, True)
+        shots.pump(200)
     page = shots.show(page)
     steps = next(s for name, s in page_steps.STEPS.items() if shots.resolve(name) == page)
     if first == "open a chain":
         # one of app_shots' demo toys with its chain open: how a toy is tuned
         shots.open_chain("Lovense Lush 3")
-    grow = _room_for_steps(shots, page, steps)
+    scroll, grow = _fit_steps(shots, page, steps)
     if grow:
         shots.ui.window.resize(SHOT[0], SHOT[1] + grow)
         shots.pump(200)
+    if scroll:
+        shots.scroll_to(page, scroll)
     shot = _pil(shots.ui.window.grab().toImage())
     rects = []
     for step in steps:
@@ -618,8 +745,13 @@ def draw_shot(spec, shots, title: str, body: str) -> Image.Image:
         for more in found[1:]:
             r = r.united(more)
         rects.append(r)
-    if grow:                                # the next card starts at SHOT again
+    if scroll:                              # the next card starts at the top ...
+        shots.scroll_to(page, 0)
+    if grow:                                # ... and at SHOT again
         shots.ui.window.resize(*SHOT)
+        shots.pump(200)
+    if switched:
+        shots.controller.set_feature_enabled(switched, False)
         shots.pump(200)
 
     wy = 186
@@ -671,8 +803,10 @@ def draw_shot(spec, shots, title: str, body: str) -> Image.Image:
     g.setPen(QColor(T.NEON["txt"]))
     g.drawText(QRectF(0, 74, GW, 76), Qt.AlignCenter, headline)
 
-    # the steps: beside the window on the side nearer their control, at its
-    # height, pushed apart where two would overlap
+    # the steps: beside the window on the side nearer their control (unless
+    # their arrow would cross another's ring from there), at its height --
+    # a little above, for an arrow coming down onto it -- pushed apart
+    # where two would overlap
     radius, gap = 20, 14
     width = wx - 64 - 2 * radius - gap - 40
     blocks = {"L": [], "R": []}
@@ -681,8 +815,9 @@ def draw_shot(spec, shots, title: str, body: str) -> Image.Image:
         lh = _wrapped(g, 0, 0, width, step.label, False)
         g.setFont(f_hint)
         hh = _wrapped(g, 0, 0, width, step.hint, False)
-        side = "L" if ring.center().x() < GW / 2 else "R"
-        blocks[side].append([ring.center().y() - 20, n, step, ring, lh, hh])
+        side, above = _route(ring, rings, wx, wx + win.width)
+        y = ring.top() - 90 if above else ring.center().y() - 20
+        blocks[side].append([y, n, step, ring, lh, hh, above])
     for side, items in blocks.items():
         items.sort(key=lambda b: b[0])
         floor = wy
@@ -693,7 +828,7 @@ def draw_shot(spec, shots, title: str, body: str) -> Image.Image:
         for b in reversed(items):
             b[0] = min(b[0], ceiling - b[4] - b[5])
             ceiling = b[0] - 30
-        for y, n, step, ring, lh, hh in items:
+        for y, n, step, ring, lh, hh, above in items:
             if side == "L":
                 bx = 64 + radius
                 tx = bx + radius + gap
@@ -714,10 +849,13 @@ def draw_shot(spec, shots, title: str, body: str) -> Image.Image:
                 line = QFontMetricsF(f_label).boundingRect(
                     QRectF(0, 0, width, 2000), _WRAP, step.label)
                 start = QPointF(min(tx + line.width() + 16, wx - 12), y + 20)
-                _arrow(g, start, QPointF(ring.left() - 3, ring.center().y()), colour)
+                end = QPointF(ring.left() - 3, ring.center().y())
             else:
                 start = QPointF(bx - radius - 12, y + 20)
-                _arrow(g, start, QPointF(ring.right() + 3, ring.center().y()), colour)
+                end = QPointF(ring.right() + 3, ring.center().y())
+            if above:
+                end = QPointF(ring.center().x(), ring.top() - 3)
+            _arrow(g, start, end, colour, above)
     g.end()
     out.alpha_composite(_pil(top))
     _footer(out, title, body)
@@ -834,9 +972,42 @@ def _zone_overlay(banner: Image.Image, body: str) -> Image.Image:
     return out.convert("RGB")
 
 
-def draw_sheet(banner: Image.Image, group_icon: Image.Image, body: str) -> Image.Image:
+def _nameplate_overlay(nameplate: Image.Image) -> Image.Image:
+    """The nameplate's image with its Anchored template's zones outlined."""
+    pal = T.PALETTE
+    over = _qimage(NW, NH)
+    g = _painter(over)
+    for path, colour, dash in (
+            (top_rounded(*NP_EXPANDED), pal["amber"][0], None),
+            (top_rounded(*NP_ALWAYS), pal["cyan"][0], None),
+            (top_rounded(NP_EXPANDED[2], 0, NW, NP_BOTTOM, 0, 0), pal["grey"][0], [3, 3])):
+        pen = QPen(QColor(colour), 4)
+        if dash:
+            pen.setDashPattern(dash)
+        g.setPen(pen)
+        g.setBrush(Qt.NoBrush)
+        g.drawPath(path)
+    shade = QColor(0, 0, 0, 150)            # the bleed, never shown
+    g.fillRect(QRectF(0, NP_BOTTOM, NW, NH - NP_BOTTOM), shade)
+    g.end()
+    out = nameplate.convert("RGBA")
+    out.alpha_composite(_pil(over))
+    return out.convert("RGB")
+
+
+def draw_sheet(banner: Image.Image, group_icon: Image.Image, nameplate: Image.Image,
+               body: str) -> Image.Image:
     M, ground = 40, T.NEON["panel"]
     plate = "#1b1a20"                       # VRChat's nameplate grey, for the crops
+    np_k = W / NW
+    np_zones = _nameplate_overlay(nameplate).resize((W, round(NH * np_k)), Image.LANCZOS)
+    np_short = _clip(nameplate, top_rounded(*NP_ALWAYS), plate)
+    np_open = _clip(nameplate, top_rounded(*NP_EXPANDED), plate)
+    np_long = nameplate.crop((0, 0, NW, NP_BOTTOM))
+    np_open = np_open.resize((round(np_open.width * 0.62), round(np_open.height * 0.62)),
+                             Image.LANCZOS)
+    np_long = np_long.resize((round(np_long.width * 0.62), round(np_long.height * 0.62)),
+                             Image.LANCZOS)
     closed = _clip(banner, top_rounded(*DOME), plate)
     opened = _clip(banner, top_rounded(*EXPANDED), plate)
     page = banner.crop((0, GROUP_PAGE[0], W, GROUP_PAGE[1]))
@@ -855,6 +1026,10 @@ def draw_sheet(banner: Image.Image, group_icon: Image.Image, body: str) -> Image
         [("Group page in game (dimmed)", page), ("Compact card in game", card)],
         [("Website group list, 256 x 144", thumb), ("Icon, 256", _circle(group_icon, 256, ground)),
          ("Icon, 96", _circle(group_icon, 96, ground)), ("Icon, 48", _circle(group_icon, 48, ground))],
+        [("Nameplate banner, Anchored (2048 x 385): always visible (cyan), expanded "
+          "(amber), long names (grey), bleed (shaded)", np_zones)],
+        [("Its nameplate, short name", np_short), ("Expanded", np_open)],
+        [("Long name", np_long)],
     ]
     label_h, gap = 48, 36
     height = M + 60 + H + gap
@@ -876,8 +1051,9 @@ def draw_sheet(banner: Image.Image, group_icon: Image.Image, body: str) -> Image
     g.setFont(f)
     g.setPen(QColor(T.NEON["muted"]))
     g.drawText(QRectF(M, M + 44, W, 30), Qt.AlignLeft | Qt.AlignVCenter,
-               "Zones: VRChat's draft template (not final, 2026-08-06) and the live client "
-               "(tokage-lab.com). Dotted white: where the name has to fit.")
+               "Zones: VRChat's live template (2026-09-10; the August draft's long-name band "
+               "and arch) and the live client (tokage-lab.com). Dotted white: where the name "
+               "has to fit.")
     sheet.paste(_zone_overlay(banner, body), (M, M + 80))
     y = M + 80 + H + gap
     f.setPixelSize(24)
@@ -886,7 +1062,8 @@ def draw_sheet(banner: Image.Image, group_icon: Image.Image, body: str) -> Image
         x = M
         tallest = max(img.height for _, img in row)
         for label, img in row:
-            g.drawText(QRectF(x, y, img.width + 200, label_h - 8), Qt.AlignLeft | Qt.AlignBottom, label)
+            g.drawText(QRectF(x, y, max(img.width + 200, 1200), label_h - 8),
+                       Qt.AlignLeft | Qt.AlignBottom, label)
             sheet.paste(_framed(img) if not label.startswith("Icon") else img, (x, y + label_h))
             x += img.width + 2 * gap
         y += label_h + tallest + gap
@@ -908,8 +1085,10 @@ def main() -> int:
     body = site._load_font(site.SEGOE) or title
     OUT.mkdir(parents=True, exist_ok=True)
     banner = draw_banner(title, body)
+    nameplate = draw_nameplate(title, body)
     group_icon = draw_icon(title)
     banner.save(OUT / "banner.png", optimize=True)
+    nameplate.save(OUT / "nameplate.png", optimize=True)
     group_icon.save(OUT / "icon.png", optimize=True)
     shots = app_shots.open_app(*SHOT)
     cards = ["gallery-1-overview.png"]
@@ -921,9 +1100,9 @@ def main() -> int:
     for old in OUT.glob("gallery-*.png"):          # cards this run no longer draws
         if old.name not in cards:
             old.unlink()
-    print(f"wrote banner.png, icon.png, {', '.join(cards)} to {OUT}")
+    print(f"wrote banner.png, nameplate.png, icon.png, {', '.join(cards)} to {OUT}")
     if args.sheet:
-        draw_sheet(banner, group_icon, body).save(args.sheet)
+        draw_sheet(banner, group_icon, nameplate, body).save(args.sheet)
         print(f"wrote {args.sheet}")
     del app
     return 0

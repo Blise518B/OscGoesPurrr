@@ -9,6 +9,8 @@ while it isn't:
   (Vest, Sleeves, Hands, Feet, Head: the parts you have, on the Suits page);
 * the OWO suit — one while My OWO is connected (the Suits page);
 * the PSVR2 headset — one while OGP is joined to its PSVR2Toolkit driver;
+* the Coyotes — one while any is connected, and one per slot (the Coyote
+  page);
 * shockers — one while the hub is connected with a shocker in use (the
   Shockers page's hub card), and one per shocker while it is connected and
   switched On (its card).
@@ -46,9 +48,11 @@ import re
 from typing import Dict, List, Tuple
 
 import body_map
+import coyote_limits
 from utilities import strip_param_prefix
 
 from .pishock_facade import FEATURE_KEY as FEATURE_PISHOCK
+from .coyote_facade import FEATURE_COYOTE
 from .psvr2_facade import FEATURE_PSVR2
 from .suits_facade import FEATURE_BHAPTICS, FEATURE_OWO
 
@@ -69,6 +73,7 @@ SLOT_BHAPTICS = "bhaptics"
 SLOT_OWO = "owo"
 SLOT_SHOCKERS = "shockers"
 SLOT_PSVR2 = "psvr2"
+SLOT_COYOTE = "coyote"
 
 _PARAM_PREFIX = "/avatar/parameters/"
 _FIXED_DEFAULTS = {
@@ -76,6 +81,9 @@ _FIXED_DEFAULTS = {
     SLOT_OWO: "OGP/OWOConnected",
     SLOT_SHOCKERS: "OGP/ShockerConnected",
     SLOT_PSVR2: "OGP/PSVR2Connected",
+    SLOT_COYOTE: "OGP/CoyoteConnected",
+    # OGP/Coyote1Connected, OGP/Coyote2Connected
+    **{f"coyote:{i}": f"OGP/Coyote{i + 1}Connected" for i in range(coyote_limits.SLOTS)},
     # OGP/BHapticsVestConnected, ...SleevesConnected, ...HeadConnected
     **{f"bhaptics:{key}": f"OGP/BHaptics{name}Connected"
        for key, name, _p in body_map.PART_GROUPS},
@@ -85,6 +93,11 @@ _FIXED_DEFAULTS = {
 def bhaptics_part_slot(group: str) -> str:
     """The slot of one bHaptics part group (body_map.PART_GROUPS' key)."""
     return f"bhaptics:{group}"
+
+
+def coyote_slot(index: int) -> str:
+    """The slot of one Coyote (0-based, as coyote_engine numbers them)."""
+    return f"coyote:{int(index)}"
 
 
 def shocker_slot(shocker_id) -> str:
@@ -107,7 +120,8 @@ class PresenceFacade:
     merged per-device dicts), `self.haptic_engine` and `self.osc_manager`;
     and, when those features exist, `self.get_feature_enabled`,
     `self.bhaptics_engine` / `self.owo_engine` / `self.suits_settings` and
-    `self.pishock_engine` / `self.pishock_settings` and `self.psvr2_engine`.
+    `self.pishock_engine` / `self.pishock_settings`, `self.psvr2_engine` and
+    `self.coyote_engine`.
     """
 
     # ------------------------------------------------------------------
@@ -184,6 +198,15 @@ class PresenceFacade:
                 out[SLOT_PSVR2] = bool(psvr2.is_connected)
             except Exception:
                 out[SLOT_PSVR2] = False
+        coyote = getattr(self, "coyote_engine", None)
+        if coyote is not None and self._presence_feature_on(FEATURE_COYOTE):
+            try:
+                here = set(coyote.connected_slots())
+            except Exception:
+                here = set()
+            out[SLOT_COYOTE] = bool(here)
+            for i in range(coyote_limits.SLOTS):
+                out[coyote_slot(i)] = i in here
         eng = getattr(self, "pishock_engine", None)
         if eng is not None and self._presence_feature_on(FEATURE_PISHOCK):
             try:

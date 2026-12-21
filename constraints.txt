@@ -13,7 +13,7 @@
 # Refresh: venv\Scripts\python.exe -m pip freeze  (drop pip/setuptools),
 #          then re-run the app + test suite before committing the bump.
 #
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: AGPL-3.0-or-later
 
 # ---- direct runtime dependencies ----
 PySide6==6.11.1

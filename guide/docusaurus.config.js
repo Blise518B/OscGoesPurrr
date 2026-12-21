@@ -126,7 +126,7 @@ module.exports = {
             ],
           },
         ],
-        copyright: 'OscGoesPurrr · MIT · made by <a class="footer__author" href="https://github.com/Blise518B">Blise518B</a>',
+        copyright: 'OscGoesPurrr · AGPL-3.0 · made by <a class="footer__author" href="https://github.com/Blise518B">Blise518B</a>',
       },
       docs: {sidebar: {hideable: false, autoCollapseCategories: false}},
       tableOfContents: {minHeadingLevel: 2, maxHeadingLevel: 3},

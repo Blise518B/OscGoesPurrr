@@ -99,10 +99,11 @@ def sidebar(qapp):
 class TestSidebar:
     def test_the_sidebar_goes_home_friends_then_the_devices(self, sidebar):
         # Blise's call (2026-11-17): Friends after Home, then the devices in
-        # Home's own order, then My Avatar Remote
+        # Home's own order (the Coyotes last, the newest), then My Avatar
+        # Remote
         names = list(sidebar.nav_buttons)
-        assert names[:7] == ["Home", "Friends", "Toys", "Shockers", "Suits", "PSVR2",
-                             "My Avatar Remote"]
+        assert names[:8] == ["Home", "Friends", "Toys", "Shockers", "Suits", "PSVR2",
+                             "Coyote", "My Avatar Remote"]
 
     def test_toys_wears_the_toys_icon(self, sidebar):
         from ui_components import OscGoesPurrrUI

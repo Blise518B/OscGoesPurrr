@@ -67,6 +67,9 @@ def _never_touch_real_appdata(monkeypatch, tmp_path):
     from settings.psvr2 import PSVR2SettingsManager
     monkeypatch.setattr(PSVR2SettingsManager, "FILE_PATH",
                         tmp_path / "psvr2_settings.json")
+    from settings.coyote import CoyoteSettingsManager
+    monkeypatch.setattr(CoyoteSettingsManager, "FILE_PATH",
+                        tmp_path / "coyote_settings.json")
     from settings.param_boards import ParamBoardsSettingsManager
     monkeypatch.setattr(ParamBoardsSettingsManager, "FILE_PATH",
                         tmp_path / "param_boards.json")

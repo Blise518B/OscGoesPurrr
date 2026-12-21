@@ -71,6 +71,9 @@ class SettingsMixin(AppearanceMixin):
     # (a silent no-op when no router runs), but the router itself isn't
     # public yet, so the app doesn't offer or mention it until it is.
     _HIDDEN_FEATURES = frozenset({"feature_osc_router_518"})
+    # Features released as a beta: a BETA tag beside their switch (the
+    # Coyote, Blise's ask 2026-12-21: friends test it first).
+    _BETA_FEATURES = frozenset({"feature_coyote"})
 
     # What switching each feature off actually does.
     _FEATURE_TIPS = {
@@ -127,6 +130,15 @@ class SettingsMixin(AppearanceMixin):
             "the motor never moves). On: OGP joins the toolkit whenever "
             "SteamVR runs and buzzes the headset from your avatar's "
             "contacts. Off: the motor is stopped and the toolkit let go.",
+        "feature_coyote":
+            "<b>Beta - test carefully:</b> new in OGP and tested by only a few "
+            "people yet. Start at a low strength and keep the big Stop at the "
+            "top of its page in reach.<br><br>"
+            "DG-Lab Coyote 3.0 e-stim, one or two of them, straight over "
+            "Bluetooth (no DG-Lab app). On: its page appears; nothing is "
+            "connected until you press Connect there and pick your Coyote, "
+            "and every connection starts at strength 0. Off: every strength "
+            "is set to 0 and Bluetooth let go.",
     }
 
     def _build_settings_view(self, parent_layout: QVBoxLayout):
@@ -786,6 +798,7 @@ class SettingsMixin(AppearanceMixin):
             "feature_owo":              "OWO — EMS suit through the My OWO app",
             "feature_trackers":         "Trackers — vibrating trackers through SteamVR",
             "feature_psvr2":            "PSVR2 — the headset's rumble, through PSVR2Toolkit",
+            "feature_coyote":           "Coyote — DG-Lab e-stim, one or two over Bluetooth",
             "feature_friends":          "Friends — control each other over the internet",
             "feature_params":           "Avatar Remote — avatar boards friends can use too",
         }
@@ -818,6 +831,13 @@ class SettingsMixin(AppearanceMixin):
             else:
                 line.addSpacing(icon_px)
             line.addWidget(tog)
+            if key in self._BETA_FEATURES:
+                beta = QLabel("BETA")
+                beta.setProperty("role", "pill")
+                beta.setProperty("tone", "warn")
+                line.addWidget(beta, 0, Qt.AlignVCenter)
+                if key in self._FEATURE_TIPS:
+                    self._explain(beta, "Beta - test carefully", self._FEATURE_TIPS[key])
             line.addStretch(1)
             feat_lay.addLayout(line)
             self.feature_toggles[key] = tog
@@ -1258,6 +1278,16 @@ Contacts: the official bHaptics avatar package (bOSC/v2), older bHapticsOSC setu
 Anti-stuck: each suit has its own, in its Anti-stuck card, and the haptic trackers theirs under her (with the trackers). Each cuts a contact that freezes part-way and eases off one held at 100%, with its own timers. On by default.
 """)
 
+        section("DG-Lab Coyote (beta)", """
+A beta: new in OGP and tested by only a few people yet, so test carefully. Start at a low strength and keep the big Stop in reach - it stays at the top of the Coyote page while you scroll.
+
+Switch it on under Settings → Features. OGP talks to one or two Coyote 3.0 straight over Bluetooth, so the DG-Lab app has to be closed or disconnected from them. Press Connect on the Coyote page and pick yours from the ones it finds (Use as Coyote 1 / 2): it is remembered in that slot. OGP never takes a Coyote by itself, so it can't end up driving somebody else's.
+
+How strong a channel is stays the Coyote's own setting - its wheel, or the page's − and +, which ask the device. Every connection starts at 0, and nothing plays until the Coyote has said so. What your avatar sends - a contact, a toggle - only decides how much of that strength plays, so a touch can never be stronger than you set it. Hold the test button and turn the strength up slowly until it is the most you ever want. Never above starts at the Coyote's full 200, so OGP sets no limit of its own; lower it to cap a channel. It is written to the Coyote and caps the wheel too.
+
+Off, the sidebar's strength, VRChat going silent and the Coyotes' own anti-stuck all hold it back; if OGP stops sending, the Coyotes go quiet within half a second. Stop sets every strength back to 0 and keeps it there until you press Resume. Never place the pads so the current crosses your chest.
+""")
+
         section("PSVR2 headset rumble", """
 Switch it on under Settings → Features (Windows only). OGP drives the PlayStation VR2 headset's rumble motor through PSVR2Toolkit, which you install yourself — one of its experimental builds, run once so OGP can find it. The headset has to be jailbroken: on a stock one the commands go through and the motor never moves, so if Feel it stays silent while the page says Connected, that is why.
 
@@ -1309,7 +1339,7 @@ For a whole page at once, press F1 (or Show me around in the status bar): the pa
 """)
 
         license_lay = section("License", """
-OscGoesPurrr is free and open source under the MIT license. It also uses other open-source projects, each under its own license — the button below lists them.
+OscGoesPurrr is free and open source under the GNU AGPL, version 3 or any later version: you may use, change and share it, and a changed version that you share, or let others use over a network, comes with its source. The source is at github.com/Blise518B/OscGoesPurrr. It also uses other open-source projects, each under its own license — the button below lists them.
 """, into=inner_lay)
         lic_btn = QPushButton("Show licenses…")
         lic_btn.setCursor(Qt.PointingHandCursor)
@@ -1338,7 +1368,8 @@ OscGoesPurrr is free and open source under the MIT license. It also uses other o
                     style_root(w)
 
     # Where each kind's anti-stuck lives now (antistuck.py): (button, page)
-    _ANTISTUCK_PAGES = (("Toys", "Toys"), ("Suits", "Suits"), ("PSVR2", "PSVR2"))
+    _ANTISTUCK_PAGES = (("Toys", "Toys"), ("Suits", "Suits"), ("PSVR2", "PSVR2"),
+                        ("Coyote", "Coyote"))
 
     def _build_toy_safety_card(self) -> QWidget:
         """Safety: Off while you're away, and where anti-stuck went. Each
@@ -1382,7 +1413,7 @@ OscGoesPurrr is free and open source under the MIT license. It also uses other o
             "Each kind of device has its own, with its own timers: the toys "
             "on the Toys page (and each toy on its bar), the bHaptics suit, "
             "the OWO suit and the haptic trackers on the Suits page, the "
-            "headset on the PSVR2 page.")
+            "headset on the PSVR2 page, the Coyotes on the Coyote page.")
         self._refresh_antistuck_links()
 
         if callable(getattr(self.controller, "get_away_settings", None)):

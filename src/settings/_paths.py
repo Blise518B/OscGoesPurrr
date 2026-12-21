@@ -79,6 +79,12 @@ SUITS_SETTINGS_FILE = APPDATA_DIR / "suits_settings.json"
 # and shape, which shares this folder: both read the same band.
 PSVR2_SETTINGS_FILE = APPDATA_DIR / "psvr2_settings.json"
 
+# DG-Lab Coyote 3.0 e-stim, up to two of them over Bluetooth — each slot's
+# device, its limits and what drives each channel. The full edition's file
+# name, which shares this folder: its own keys are left as they are, this
+# edition's live under "slots".
+COYOTE_SETTINGS_FILE = APPDATA_DIR / "coyote_settings.json"
+
 # Friends — your nickname, your contact list and what each friend may do.
 # The link's identity is a key pair in its own binary file, NOT a .json:
 # settings backups copy every top-level *.json, and a backup restored on a

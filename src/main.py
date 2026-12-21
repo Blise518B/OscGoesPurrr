@@ -66,6 +66,7 @@ from controllers import (
     PiShockFacade,
     SuitsFacade,
     PSVR2Facade,
+    CoyoteFacade,
     FriendsFacade,
     ParamsFacade,
     ToySoundsFacade,
@@ -93,6 +94,7 @@ class OscGoesPurrrApp(
     PiShockFacade,
     SuitsFacade,
     PSVR2Facade,
+    CoyoteFacade,
     FriendsFacade,
     ParamsFacade,
     ToySoundsFacade,
@@ -312,6 +314,15 @@ class OscGoesPurrrApp(
         except Exception as e:
             print(f"[psvr2] init failed: {e}")
 
+        # DG-Lab Coyote 3.0 e-stim, up to two over Bluetooth -- behind its
+        # feature switch, off by default. Nothing touches the radio until
+        # the feature is on, no Coyote is joined before Connect, and only
+        # one the user picked for a slot ever is.
+        try:
+            self._coyote_init()
+        except Exception as e:
+            print(f"[coyote] init failed: {e}")
+
         # Avatar Remote (avatar boards, VRC Parameter Relay's board inside OGP)
         # — behind its feature switch, off by default. Before Friends, whose
         # link shares the worn avatar's board, and before the UI.
@@ -496,6 +507,11 @@ class OscGoesPurrrApp(
                 self._shockosc_rules_changed()
             elif msg_type == "psvr2_state":
                 refresh = getattr(self.ui, "refresh_psvr2_status", None)
+                if refresh is not None:
+                    refresh()
+                self.presence_on_devices_changed()
+            elif msg_type == "coyote_state":
+                refresh = getattr(self.ui, "refresh_coyote_status", None)
                 if refresh is not None:
                     refresh()
                 self.presence_on_devices_changed()
@@ -980,6 +996,7 @@ class OscGoesPurrrApp(
         "feature_owo",
         "feature_trackers",
         "feature_psvr2",
+        "feature_coyote",
         "feature_friends",
         "feature_params",
     )
@@ -989,6 +1006,7 @@ class OscGoesPurrrApp(
     # meet the page.
     _FEATURE_DEFAULT_OFF = frozenset({"feature_pishock", "feature_bhaptics", "feature_owo",
                                       "feature_trackers", "feature_psvr2",
+                                      "feature_coyote",
                                       "feature_params"})
 
     # Features only Windows can have: PSVR2Toolkit (and its DLL) is Windows
@@ -1063,6 +1081,8 @@ class OscGoesPurrrApp(
             self._trackers_feature_changed(enabled)
         elif key == "feature_psvr2":
             self._psvr2_feature_changed(enabled)
+        elif key == "feature_coyote":
+            self._coyote_feature_changed(enabled)
         elif key == "feature_friends":
             self._friends_feature_changed(enabled)
         elif key == "feature_params":
@@ -1568,6 +1588,12 @@ class OscGoesPurrrApp(
         # Leave the PSVR2 headset's motor off and let the toolkit go.
         try:
             self._psvr2_shutdown()
+        except Exception:
+            pass
+
+        # Every Coyote's strength to 0, then let go.
+        try:
+            self._coyote_shutdown()
         except Exception:
             pass
 

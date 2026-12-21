@@ -569,6 +569,7 @@ class DashboardMixin:
         "Friends":               ("feature_friends",),
         "My Avatar Remote":      ("feature_params",),
         "PSVR2":                 ("feature_psvr2",),
+        "Coyote":                ("feature_coyote",),
         "Toys":                  ("feature_intiface",),
     }
     # ...and entries shown while ANY one of their flags is on: the Suits
