@@ -40,10 +40,18 @@ def mouse_move(pos=QPointF(60, 12), buttons=Qt.LeftButton, device=None):
     return QMouseEvent(*args, device) if device is not None else QMouseEvent(*args)
 
 
+# An event only points at its device. One the test made and then dropped is
+# gone while its event still points there: Windows read the freed memory
+# without complaint, Linux stopped the whole run on it. So they are kept.
+_DEVICES = []
+
+
 def touch_screen():
-    return QPointingDevice("test touch screen", 4242, QInputDevice.DeviceType.TouchScreen,
-                           QPointingDevice.PointerType.Finger,
-                           QInputDevice.Capability.Position, 10, 0)
+    device = QPointingDevice("test touch screen", 4242, QInputDevice.DeviceType.TouchScreen,
+                             QPointingDevice.PointerType.Finger,
+                             QInputDevice.Capability.Position, 10, 0)
+    _DEVICES.append(device)
+    return device
 
 
 class Drag:
@@ -136,8 +144,9 @@ def test_a_mouse_drag_with_the_button_held_runs(qapp, windows):
 def test_touch_and_pen_start_with_no_button_held(qapp, windows):
     """Qt presses the mouse button for them once the drag has begun."""
     windows["held"] = False
-    finger = Drag()
-    run_drag(finger, Qt.MoveAction, mouse_move(device=touch_screen()))
+    finger, touch = Drag(), mouse_move(device=touch_screen())
+    assert touch.deviceType() == QInputDevice.DeviceType.TouchScreen
+    run_drag(finger, Qt.MoveAction, touch)
     assert finger.runs == 1
     windows["shown"] = False               # Windows has put the mouse pointer away
     hidden = Drag()

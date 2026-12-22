@@ -29,7 +29,13 @@ update itself at launch.
 <!-- Replace this section before each release. Keep it short and concrete:
      what changed, and what a user would notice. -->
 
-A small update to 0.17.0: two fixes for dragging.
+A small update to 0.17.1, for Linux.
+
+- **The Linux AppImage is back.** 0.17.1 came without one: GitHub's Linux
+  build stopped at one of the new tests for dragging. The fault was in the
+  test, not in the app, and on Windows nothing changes.
+
+**The two fixes for dragging from 0.17.1** come with it:
 
 - **A drag no longer sticks to the pointer (Windows).** When the mouse
   button came up in the very moment a drag started, as in a quick flick on
