@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 
+from ui.drag_guard import run_drag
 from ui.layout_helpers import FlowLayout, hbox, vbox
 from ui.tooltips import tip_html
 from ui.views.card_parts import set_quiet, slider
@@ -562,13 +563,13 @@ class ShockerSetupCard(QFrame):
                 if (event.position().toPoint() - self._press).manhattanLength() \
                         >= QApplication.startDragDistance():
                     self._press = None
-                    self._drag()
+                    self._drag(event)
                 return True
             if kind == QEvent.MouseButtonRelease:
                 self._press = None
         return False
 
-    def _drag(self) -> None:
+    def _drag(self, event) -> None:
         mime = QMimeData()
         mime.setData(MIME_SHOCKER, str(self.shocker_id).encode())
         drag = QDrag(self)
@@ -576,7 +577,7 @@ class ShockerSetupCard(QFrame):
         pm = self.grab()
         drag.setPixmap(pm.scaledToWidth(max(1, pm.width() * 2 // 3), Qt.SmoothTransformation))
         drag.setHotSpot(QPoint(12, 12))
-        drag.exec(Qt.CopyAction)
+        run_drag(drag, Qt.CopyAction, event)
 
 
 # The timing limits, in the order the box lists them: (key, label, step, tip)

@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 
 from constants import *
 from remote_protocol import display_name
+from ui.drag_guard import run_drag
 from ui.layout_helpers import FlowLayout as _FlowLayout, clear_layout, hbox as _hbox, vbox as _vbox
 from ui.motor_signal_chain import _ElidedLabel
 from ui.theme import friend_hue
@@ -115,7 +116,7 @@ class _ChipDrag(QObject):
                 drag.setMimeData(mime)
                 drag.setPixmap(self._chip.grab())
                 drag.setHotSpot(hot)
-                drag.exec(Qt.LinkAction | Qt.CopyAction)
+                run_drag(drag, Qt.LinkAction | Qt.CopyAction, ev)
                 return True
         elif t == QEvent.MouseButtonRelease:
             self._press = None

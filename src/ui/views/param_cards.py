@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 import param_board as pb
+from ui.drag_guard import run_drag
 from ui.layout_helpers import hbox, vbox
 from ui.theme import PALETTE
 from ui.views.card_parts import WheelSafeSlider
@@ -176,6 +177,7 @@ class ParamTree(QTreeWidget):
         self.setAcceptDrops(True)                     # ... but the board's pieces land
         self.viewport().setAcceptDrops(True)
         self._removable: Dict[str, str] = {}
+        self._move_event = None                       # see mouseMoveEvent
         self.drop_hint = QLabel(self.viewport())
         self.drop_hint.setObjectName("paramRemoveDrop")
         # at the top: the list runs taller than the window, its middle may be
@@ -228,6 +230,13 @@ class ParamTree(QTreeWidget):
         if self.drop_hint.isVisible():
             self.drop_hint.setGeometry(self.viewport().rect())
 
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        self._move_event = event     # startDrag() is handed none; the guard wants it
+        try:
+            super().mouseMoveEvent(event)
+        finally:
+            self._move_event = None
+
     def startDrag(self, actions) -> None:  # noqa: N802
         item = self.currentItem()
         if item is None:
@@ -246,7 +255,7 @@ class ParamTree(QTreeWidget):
         drag.setMimeData(mime)
         drag.setPixmap(pixmap)
         drag.setHotSpot(QPoint(20, 20))
-        drag.exec(Qt.CopyAction)
+        run_drag(drag, Qt.CopyAction, self._move_event)
         clear_drag_ghost()
 
 
@@ -460,7 +469,7 @@ class ParamCard(QFrame):
             drag.setHotSpot(self._press_pos)
             self._press_pos = None
             self.hide()                  # the ghost shows where it lands
-            drag.exec(Qt.MoveAction)
+            run_drag(drag, Qt.MoveAction, event)
             clear_drag_ghost()
             try:
                 self.show()              # cancelled: put it back
@@ -631,7 +640,7 @@ class ParamCategory(QFrame):
                     drag.setMimeData(mime)
                     drag.setPixmap(pixmap)
                     self.hide()
-                    drag.exec(Qt.MoveAction)
+                    run_drag(drag, Qt.MoveAction, event)
                     clear_drag_ghost()
                     try:
                         self.show()

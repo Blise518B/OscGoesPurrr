@@ -941,6 +941,16 @@ back:
       out of the page and pins it (the Coyote page's Beta bar and its big
       Stop). Still a `QScrollArea`, so scrolling to a control works as on
       every other page.
+    * `ui/drag_guard.py` — `run_drag(drag, actions, event)`, the one way
+      a drag starts. On Windows Qt ends a drag only once it has seen a
+      mouse button held and then let go, so a drag whose button came up
+      in the instant it started ran on with nothing held: the dragged
+      picture glued to the pointer, the next click a drop. A mouse's drag
+      with no button held any more is not started; a running one with
+      none held for `LET_GO_S` is cancelled (never on the first look,
+      which an ordinary drop looks like too). Touch and pen always start:
+      Qt presses the button for them. `tests/test_drag_guard.py` fails on
+      a `QDrag` run any other way.
     * `ui/icons.py` + `ui/lovense_icons.py` — `QPainter`-drawn vector
       icons (the Friends cards' wave and glyph icons too) and the
       Lovense-shape icon set. `identity_icon` is the one icon per thing,

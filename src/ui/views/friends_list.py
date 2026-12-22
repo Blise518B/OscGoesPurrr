@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from constants import *
 from remote_protocol import display_name
+from ui.drag_guard import run_drag
 from ui.layout_helpers import clear_layout, vbox as _vbox, hbox as _hbox
 from controllers.friends_common import ME, WEB
 from ui.theme import FRIEND_SHOCK_HUE as _SHOCK, FRIEND_TOYS_HUE as _TOYS, FRIENDS_HUE, friend_hue
@@ -141,7 +142,7 @@ class _FriendDrag(QObject):
                 drag.setMimeData(mime)
                 drag.setPixmap(self._row.grab())
                 drag.setHotSpot(hot)
-                drag.exec(Qt.CopyAction)
+                run_drag(drag, Qt.CopyAction, ev)
                 return True
         elif t == QEvent.MouseButtonRelease:
             self._press = None

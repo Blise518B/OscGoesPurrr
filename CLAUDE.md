@@ -619,6 +619,16 @@ installed in `ui_components`, so new settings need nothing of their own (and
 must not take the wheel back; a control that truly should, sets the
 `wheelAdjusts` property). `tests/test_wheel_guard.py` pins it.
 
+**Every drag starts through `ui/drag_guard.run_drag` (2026-12-22, a friend's
+report).** On Windows Qt ends a drag only once it has seen a mouse button
+held and then let go; one let go in the instant it started ran on with
+nothing held -- the card glued to the pointer, the next click dropping it
+instead of clicking. `run_drag(drag, actions, event)` doesn't start a mouse's
+drag with no button held and cancels a running one that has had none for a
+moment; touch and pen always start (Qt presses the button for them). Never
+call `drag.exec()` yourself, and hand it the mouse event that asked for the
+drag -- `tests/test_drag_guard.py` fails otherwise.
+
 **Ctrl+Z / Ctrl+Y anywhere (Blise's ask, 2026-11-14):** one history of the
 last five settings changes for the whole app (`settings_history.py`,
 `ui/history_keys.py`, `controllers/history_facade.py`). It records where

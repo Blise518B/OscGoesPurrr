@@ -16,6 +16,8 @@ Mixin for ui_components.OscGoesPurrrUI, shown while `feature_params` is on
     Remote ▸'s seven Toggles and seven Radials, picked on a radial like
     VRChat's (param_slots.py) -- beside the avatar's parameter list: live values,
     a filter, double-click or drag one into a category to make a control.
+    A category dragged by its grip shows where it would land; let go on the
+    other category or on that preview, it lands there (`_Board`).
     A control dragged back onto the list goes, with Undo for a few seconds;
     a whole category asks first (param_remove.py -- in the window, never a
     popup). The bar between them drags the list wider for long parameter
@@ -29,7 +31,7 @@ Everything goes through the controller's Params facade (Demeter rule).
 
 from typing import Any, Dict, List, Optional
 
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QHeaderView, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox,
     QPushButton, QSplitter, QTreeWidgetItem, QVBoxLayout, QWidget,
@@ -68,15 +70,78 @@ class _Dock(_Card):
 
 
 class _Board(QWidget):
-    """The board's two columns -- one once two don't fit."""
+    """The board's two columns -- one once two don't fit.
+
+    It also takes a category that is let go on its own preview. Dragged up,
+    a category's preview goes in above the one it is dragged onto and pushes
+    that one out from under the pointer: the pointer is on the preview then,
+    and the preview is only a picture. Let go on it, or in the gap next to
+    it, the category lands where the preview shows -- as it does let go on
+    the category itself. Anywhere else on the board nothing moves.
+    """
+
+    category_dropped = Signal(str, str)            # dragged id, target id
 
     def __init__(self, on_width):
         super().__init__()
         self._on_width = on_width
+        self._preview = None           # (the picture, dragged id, target id, reach)
+        self.setAcceptDrops(True)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._on_width(self.width())
+
+    # -- a category let go on its preview -----------------------------------------
+
+    def set_preview(self, picture: QLabel, dragged_id: str, target_id: str,
+                    reach: int) -> None:
+        """The preview now showing: `dragged_id` as it would land on
+        `target_id`. `reach` is the gap around the picture that counts too."""
+        self._preview = (picture, dragged_id, target_id, reach)
+
+    def clear_preview(self) -> None:
+        self._preview = None
+
+    def _previewed(self, event) -> bool:
+        """Is this the drag the preview is of?"""
+        md = event.mimeData()
+        return (self._preview is not None and md.hasFormat(MIME_CATEGORY)
+                and bytes(md.data(MIME_CATEGORY)).decode() == self._preview[1])
+
+    def _lands(self, event) -> bool:
+        """Would letting go right here land the category on its preview?"""
+        if not self._previewed(event):
+            return False
+        picture, _, _, reach = self._preview
+        try:
+            place = picture.geometry().adjusted(0, -reach, 0, reach)
+        except RuntimeError:                       # the board was rebuilt under it
+            self._preview = None
+            return False
+        return place.contains(event.position().toPoint())
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
+        # Taken wherever it comes onto the board, or the moves that follow
+        # would never be asked; each of those says whether it lands there.
+        if self._previewed(event):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event) -> None:  # noqa: N802
+        if self._lands(event):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        if not self._lands(event):
+            event.ignore()
+            return
+        _, dragged_id, target_id, _ = self._preview
+        event.acceptProposedAction()
+        self.category_dropped.emit(dragged_id, target_id)
 
 
 class ParamsMixin:
@@ -117,6 +182,8 @@ class ParamsMixin:
         parent_layout.addLayout(self._build_params_toolbar())
 
         self._params_board = _Board(self._params_board_width)
+        self._params_board.category_dropped.connect(
+            lambda a, b: self.controller.params_edit("move_category", a, b))
         board_lay = _hbox(0, 12)
         self._params_board.setLayout(board_lay)
         self._params_cols: List[QVBoxLayout] = []
@@ -527,6 +594,7 @@ class ParamsMixin:
         st = c.get_params_status()
         board = st["board"]
         self._params_cat_ghost = None
+        self._params_board.clear_preview()
         if self._params_slot_picker is not None:
             self._params_slot_picker.close_picker()      # its circle is about to go
         for col in self._params_cols:
@@ -679,6 +747,7 @@ class ParamsMixin:
             if ghost is not None:
                 at = col.indexOf(ghost)
                 if at != -1 and at == (i + 1 if after else i - 1):
+                    self._params_board.set_preview(ghost, dragged_id, target_id, col.spacing())
                     return
             self._params_clear_cat_ghost()
             i = col.indexOf(target)
@@ -686,9 +755,13 @@ class ParamsMixin:
             label.setPixmap(pixmap)
             col.insertWidget(i + 1 if after else i, label)
             self._params_cat_ghost = label
+            # going in above the target it pushes the target out from under
+            # the pointer, so the board takes a drop on the picture itself
+            self._params_board.set_preview(label, dragged_id, target_id, col.spacing())
             return
 
     def _params_clear_cat_ghost(self) -> None:
+        self._params_board.clear_preview()
         if self._params_cat_ghost is not None:
             try:
                 self._params_cat_ghost.setParent(None)
