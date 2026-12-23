@@ -16,6 +16,10 @@ Design lock: see docs/SESSION_LOGGING.md. The short version:
 * Back-pressure: if the queue grows past `_QUEUE_HIGH_WATER` the
   logger drops the oldest events in a batch and emits a `dropped`
   marker. Better than OOM if disk can't keep up at 90 Hz.
+* Size limit (`set_size_limit`, Settings -> Sessions -> Keep at most):
+  a recording is written in parts of a tenth of the limit, each a
+  complete session file of its own, and as each part starts the oldest
+  files go so the folder stays under the limit. All on the worker.
 """
 
 import json
@@ -37,6 +41,17 @@ FLOAT_DECIMALS = 4
 WORKER_JOIN_TIMEOUT_S = 5.0
 SESSION_FILE_PREFIX = "session_"
 SESSION_FILE_SUFFIX = ".jsonl"
+# With a size limit: a part is this share of it, never under PART_MIN_BYTES,
+# so the folder keeps between nine and ten tenths of the limit.
+PARTS_PER_LIMIT = 10
+PART_MIN_BYTES = 64 * 1024 * 1024
+# Text mode writes "\n" as os.linesep: a part's size is counted, not stat'd.
+_NEWLINE_BYTES = len(os.linesep)
+
+
+def part_bytes_for(max_total_bytes: int) -> int:
+    """How big each part of a recording gets under a size limit."""
+    return max(PART_MIN_BYTES, int(max_total_bytes) // PARTS_PER_LIMIT)
 
 
 # Sentinel for "key not present in previous snapshot". A dedicated object
@@ -118,6 +133,31 @@ class SessionLogger:
         # OGB change-diff state — only the worker thread touches these.
         self._ogb_prev: Dict[str, Any] = {}
         self._ogb_last_full_snapshot_t_ms: float = -1e18
+        # Size limit (None: none). The cap is read at every part change;
+        # the part size is fixed when a recording starts, so stepping the
+        # setting through small values can't cut a running recording short.
+        self._max_total_bytes: Optional[int] = None
+        self._part_bytes: Optional[int] = None
+        # () -> (values, types) or None, called on the worker as a part
+        # starts: the avatar's contacts at that moment (see set_part_preamble).
+        self._part_preamble = None
+        # The part being written -- owned by the worker while running.
+        self._part = 1
+        self._part_of: Optional[str] = None     # the first part's id
+        self._part_offset_ms = 0.0              # session clock at its start
+        self._part_started_unix: Optional[float] = None
+        self._part_written = 0                  # bytes
+        self._part_events = 0
+        self._part_dropped = 0
+        self._header_base: Dict[str, Any] = {}
+        # Motor lines are written only when a motor's values change (a
+        # motor holds its last line's values until its next one). The
+        # values last queued per motor -- the routing thread's own; emptied
+        # (so every motor is written afresh) when events are dropped.
+        self._motor_prev: Dict[Any, tuple] = {}
+        # The last line written per motor -- the worker's: written again at
+        # the top of each part, so a part knows every motor's state.
+        self._motor_state: Dict[Any, Dict[str, Any]] = {}
 
     # ---- properties ----
 
@@ -136,6 +176,8 @@ class SessionLogger:
             size = 0
         started = self._started_at_unix or time.time()
         return {
+            # The part being written (the whole recording without a limit);
+            # the duration and counts are the whole recording's.
             "id": self._session_id,
             "path": str(self._session_path) if self._session_path else "",
             "started_at_unix": started,
@@ -143,7 +185,28 @@ class SessionLogger:
             "event_count": self._event_count,
             "dropped_count": self._dropped_count,
             "file_size_bytes": size,
+            "part": self._part,
         }
+
+    # ---- size limit ----
+
+    def set_size_limit(self, max_total_bytes: Optional[int]) -> None:
+        """Keep the sessions folder under `max_total_bytes` (None or 0: no
+        limit). Takes effect at the next part of a running recording; a
+        recording started without a limit is written in one piece."""
+        try:
+            cap = int(max_total_bytes or 0)
+        except (TypeError, ValueError):
+            cap = 0
+        self._max_total_bytes = cap if cap > 0 else None
+
+    def set_part_preamble(self, fn) -> None:
+        """`fn()` returns `(values, types)` of the avatar's contact
+        parameters, or None: written at the top of every part after the
+        first, so each part replays on its own -- the avatar's constants
+        (DepthRadius, LengthMult2 ...) never come as packets. Runs on the
+        writer thread; it must not block."""
+        self._part_preamble = fn
 
     # ---- lifecycle ----
 
@@ -176,6 +239,17 @@ class SessionLogger:
             self._dropped_count = 0
             self._ogb_prev = {}
             self._ogb_last_full_snapshot_t_ms = -1e18
+            cap = self._max_total_bytes
+            self._part_bytes = part_bytes_for(cap) if cap else None
+            self._part = 1
+            self._part_of = session_id
+            self._part_offset_ms = 0.0
+            self._part_started_unix = self._started_at_unix
+            self._part_written = 0
+            self._part_events = 0
+            self._part_dropped = 0
+            self._motor_prev = {}
+            self._motor_state = {}
             # Drain any stale events left over from a prior session
             # (shouldn't happen in normal flow, defensive against
             # crash-recovery scenarios).
@@ -187,7 +261,11 @@ class SessionLogger:
                 # chain's Output stage, so schema-1 `out` and schema-2 `out`
                 # are not the same quantity — the version is how a reader
                 # tells them apart.
-                "schema": 2,
+                # 3: a motor line only when that motor's values change; the
+                # motor holds them until its next line (schema 2 wrote every
+                # motor every tick, 99.6 % of a night repeated zeros).
+                "schema": 3,
+                "motor_lines": "on_change",
                 "started_at": now.isoformat(timespec="seconds"),
                 "started_at_unix": self._started_at_unix,
             }
@@ -195,8 +273,12 @@ class SessionLogger:
                 # Merge metadata onto the header. Defensive copy so the
                 # caller's dict can't mutate our written record.
                 for k, v in metadata.items():
-                    if k not in ("type", "schema", "started_at", "started_at_unix"):
+                    if k not in ("type", "schema", "started_at", "started_at_unix",
+                                 "part", "part_of"):
                         header[k] = v
+            self._header_base = dict(header)
+            if self._part_bytes:
+                header["part"] = 1
             self._write_line(header)
             self._file.flush()
             self._stop_signal.clear()
@@ -224,17 +306,7 @@ class SessionLogger:
         # know nothing else is writing to the file.
         with self._lock:
             try:
-                footer = {
-                    "type": "footer",
-                    "ended_at": datetime.now().isoformat(timespec="seconds"),
-                    "ended_at_unix": time.time(),
-                    "duration_s": (
-                        time.time() - self._started_at_unix
-                        if self._started_at_unix else 0.0
-                    ),
-                    "event_count": self._event_count,
-                    "dropped_count": self._dropped_count,
-                }
+                footer = self._footer()
                 if self._file is not None:
                     self._file.write(json.dumps(footer) + "\n")
                     self._file.flush()
@@ -262,21 +334,39 @@ class SessionLogger:
         `contact` is the same tick one stage earlier (pre-gain,
         pre-strength, pre-band): the strength- and calibration-independent
         signal, in the same frame of reference as d_raw..mixed. Optional
-        so the six-field call still works."""
+        so the six-field call still works.
+
+        Written only when the motor's values (as recorded, to
+        FLOAT_DECIMALS) differ from its last line: it holds those until
+        its next line. An unchanged tick costs a tuple and a compare."""
         if not self._running:
             return
+        values = (
+            round(float(d_raw),    FLOAT_DECIMALS),
+            round(float(s_raw),    FLOAT_DECIMALS),
+            round(float(d_shaped), FLOAT_DECIMALS),
+            round(float(s_shaped), FLOAT_DECIMALS),
+            round(float(mixed),    FLOAT_DECIMALS),
+            round(float(out),      FLOAT_DECIMALS),
+            round(float(contact),  FLOAT_DECIMALS),
+        )
+        key = (str(device), int(motor))
+        prev = self._motor_prev
+        if prev.get(key) == values:
+            return
+        prev[key] = values
         event = {
             "type":     "motor",
             "t_ms":     round(float(t_ms), 1),
-            "device":   str(device),
-            "motor":    int(motor),
-            "d_raw":    round(float(d_raw),    FLOAT_DECIMALS),
-            "s_raw":    round(float(s_raw),    FLOAT_DECIMALS),
-            "d_shaped": round(float(d_shaped), FLOAT_DECIMALS),
-            "s_shaped": round(float(s_shaped), FLOAT_DECIMALS),
-            "mixed":    round(float(mixed),    FLOAT_DECIMALS),
-            "out":      round(float(out),      FLOAT_DECIMALS),
-            "contact":  round(float(contact),  FLOAT_DECIMALS),
+            "device":   key[0],
+            "motor":    key[1],
+            "d_raw":    values[0],
+            "s_raw":    values[1],
+            "d_shaped": values[2],
+            "s_shaped": values[3],
+            "mixed":    values[4],
+            "out":      values[5],
+            "contact":  values[6],
         }
         self._enqueue(event)
 
@@ -343,6 +433,9 @@ class SessionLogger:
                     "_internal_type": "dropped_marker",
                     "count":          dropped,
                 })
+                # A dropped motor line would leave its motor's last state
+                # wrong in the file: write every motor afresh from here.
+                self._motor_prev = {}
         try:
             self._queue.put_nowait(event)
         except queue.Full:
@@ -359,8 +452,10 @@ class SessionLogger:
 
     def _worker_loop(self) -> None:
         """Single-threaded drain loop. Owns all writes to self._file
-        and all mutations of _ogb_prev / _event_count / _dropped_count."""
+        and all mutations of _ogb_prev / _event_count / _dropped_count,
+        and the parts and pruning of a size limit."""
         last_flush = time.time()
+        self._prune_for_room()
         while True:
             try:
                 event = self._queue.get(timeout=0.1)
@@ -368,6 +463,8 @@ class SessionLogger:
                 event = None
             if event is not None:
                 self._process_event(event)
+                if self._part_bytes and self._part_written >= self._part_bytes:
+                    self._next_part()
             now = time.time()
             if now - last_flush >= FLUSH_INTERVAL_S:
                 try:
@@ -388,16 +485,27 @@ class SessionLogger:
 
     def _process_event(self, event: Dict[str, Any]) -> None:
         internal = event.pop("_internal_type", None)
+        if self._part_offset_ms and "t_ms" in event:
+            # Each part keeps time from its own start, as a session does.
+            # One stamped a moment before the part began reads as 0.
+            try:
+                event["t_ms"] = max(0.0, round(
+                    float(event["t_ms"]) - self._part_offset_ms, 2))
+            except (TypeError, ValueError):
+                pass
         if internal == "ogb_raw_snapshot":
             self._handle_ogb_raw(event["t_ms"], event["snapshot"])
             return
         if internal == "dropped_marker":
             self._dropped_count += int(event.get("count", 0))
+            self._part_dropped += int(event.get("count", 0))
             self._write_line({
                 "type":  "dropped",
                 "count": int(event.get("count", 0)),
             })
             return
+        if event.get("type") == "motor":
+            self._motor_state[(event.get("device"), event.get("motor"))] = event
         self._write_line(event)
 
     def _handle_ogb_raw(self, t_ms: float, snapshot: Dict[str, Any]) -> None:
@@ -431,8 +539,109 @@ class SessionLogger:
         if self._file is None:
             return
         try:
-            self._file.write(json.dumps(event) + "\n")
+            line = json.dumps(event)
+            self._file.write(line + "\n")
             self._event_count += 1
+            self._part_events += 1
+            # json.dumps writes ASCII only, so characters are bytes.
+            self._part_written += len(line) + _NEWLINE_BYTES
+        except Exception:
+            pass
+
+    def _footer(self) -> Dict[str, Any]:
+        """The closing line of the part being written (the whole session
+        without a size limit)."""
+        now = time.time()
+        started = self._part_started_unix or self._started_at_unix
+        return {
+            "type": "footer",
+            "ended_at": datetime.fromtimestamp(now).isoformat(timespec="seconds"),
+            "ended_at_unix": now,
+            "duration_s": now - started if started else 0.0,
+            "event_count": self._part_events,
+            "dropped_count": self._part_dropped,
+        }
+
+    def _next_part(self) -> None:
+        """Close the part being written and go on in a new file -- a whole
+        session file of its own: a header (the recording's, plus `part` and
+        `part_of`), the avatar's contacts as a `raw_snapshot`, a full OGB
+        snapshot on its first OGB line, times from its own start. Then
+        make room under the size limit. Worker thread only."""
+        part = self._part + 1
+        part_id = f"{self._part_of}_part{part}"
+        path = self._dir / (part_id + SESSION_FILE_SUFFIX)
+        try:
+            new_file = open(path, "w", encoding="utf-8")
+        except OSError:
+            # Can't open another file: go on in this one, without parts.
+            self._part_bytes = None
+            return
+        footer = self._footer()
+        footer["continues"] = part_id
+        try:
+            self._file.write(json.dumps(footer) + "\n")
+            self._file.close()
+        except Exception:
+            pass
+        now = time.time()
+        self._file = new_file
+        self._session_id = part_id
+        self._session_path = path
+        self._part = part
+        self._part_started_unix = now
+        self._part_offset_ms = (now - (self._started_at_unix or now)) * 1000.0
+        self._part_written = 0
+        self._part_events = 0
+        self._part_dropped = 0
+        self._ogb_prev = {}
+        self._ogb_last_full_snapshot_t_ms = -1e18
+        header = dict(self._header_base)
+        header.update({
+            "started_at": datetime.fromtimestamp(now).isoformat(timespec="seconds"),
+            "started_at_unix": now,
+            "part": part,
+            "part_of": self._part_of,
+        })
+        self._write_line(header)
+        snapshot = None
+        if self._part_preamble is not None:
+            try:
+                snapshot = self._part_preamble()
+            except Exception:
+                snapshot = None
+        if snapshot:
+            values, types = snapshot
+            self._write_line({
+                "type":   "raw_snapshot",
+                "t_ms":   0.0,
+                "source": "store",
+                "params": {str(k): _raw_value(v) for k, v in values.items()},
+                "types":  {str(k): str(v) for k, v in (types or {}).items()},
+            })
+        # Every motor's state as the part begins: its lines come only on
+        # change, so an idle motor would otherwise never appear in it.
+        for state in list(self._motor_state.values()):
+            line = dict(state)
+            line["t_ms"] = 0.0
+            self._write_line(line)
+        try:
+            self._file.flush()
+        except OSError:
+            pass
+        self._prune_for_room()
+
+    def _prune_for_room(self) -> None:
+        """Under a size limit: the oldest files go until the folder plus
+        one whole part fits, so it never grows past the limit. The part
+        being written is never one of them."""
+        cap = self._max_total_bytes
+        if not cap or self._session_path is None:
+            return
+        room = self._part_bytes or 0
+        try:
+            SessionLogger.prune_to_size(self._dir, max(0, cap - room),
+                                        keep=(self._session_path.name,))
         except Exception:
             pass
 
@@ -568,4 +777,40 @@ class SessionLogger:
                 n += 1
             except OSError:
                 pass
+        return n
+
+    @staticmethod
+    def prune_to_size(sessions_dir, max_bytes: int, keep=()) -> int:
+        """Delete the oldest session files (by mtime) until all of them
+        together take at most `max_bytes`; never one named in `keep` (file
+        names). Returns the number deleted."""
+        d = Path(sessions_dir)
+        if not d.is_dir():
+            return 0
+        keep_names = {str(k) for k in keep}
+        total = 0
+        candidates = []
+        try:
+            files = list(d.glob(f"{SESSION_FILE_PREFIX}*{SESSION_FILE_SUFFIX}"))
+        except OSError:
+            return 0
+        for f in files:
+            try:
+                st = f.stat()
+            except OSError:
+                continue
+            total += st.st_size
+            if f.name not in keep_names:
+                candidates.append((st.st_mtime, f.name, st.st_size, f))
+        candidates.sort()
+        n = 0
+        for _mtime, _name, size, f in candidates:
+            if total <= max_bytes:
+                break
+            try:
+                f.unlink()
+            except OSError:
+                continue
+            total -= size
+            n += 1
         return n

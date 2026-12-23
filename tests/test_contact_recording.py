@@ -359,6 +359,38 @@ class TestSessionsFacadeRaw:
         assert [x["v"] for x in raw] == [0.4]
 
 
+    def test_a_size_limit_makes_parts_that_replay_alone(
+            self, tmp_path, monkeypatch):
+        import os
+        import session_logger as sl
+        monkeypatch.setattr(sl, "PART_MIN_BYTES", 1)
+        h, s = self._host(tmp_path, monkeypatch, raw_on=True)
+        monkeypatch.setattr(h._session_settings, "get_max_total_bytes",
+                            lambda: 50_000)               # parts of 5 KB
+        sessions = tmp_path / "sessions"
+        for i in range(25):                 # past the file count of 20
+            old = sessions / f"session_old_{i:02}.jsonl"
+            old.write_text("{}\n")
+            os.utime(old, (1000 + i, 1000 + i))
+        s.update_parameter("OGB/Plug/T/LengthMult2", 0.2)
+        h.start_session_logging()
+        for i in range(300):
+            s.update_parameter("OGB/Plug/T/DepthOthers", i / 300)
+        h.stop_session_logging()
+        # The size limit replaces the file count: the old files all fit.
+        assert len(list(sessions.glob("session_old_*.jsonl"))) == 25
+        parts = sorted(sessions.glob("session_*_part*.jsonl"))
+        assert parts
+        for f in parts:
+            lines = [json.loads(x)
+                     for x in f.read_text(encoding="utf-8").splitlines()]
+            assert lines[1]["type"] == "raw_snapshot"
+            assert lines[1]["source"] == "store"
+            assert lines[1]["params"]["OGB/Pen/T/LengthMult2"] == 0.2
+            _header, frames = load_frames(f)
+            assert frames and frames[0].kind == "raw_snapshot"
+
+
 # ------------------------------------------------------------- the tool
 
 def test_contact_debug_reads_a_raw_recording(tmp_path, capsys):
@@ -391,3 +423,22 @@ def test_contact_debug_reads_a_raw_recording(tmp_path, capsys):
     assert "Orf/B: peak level 0.500" in out
     assert "Lush motor 0: peak out 0.400" in out
     assert out_csv.read_text(encoding="utf-8").startswith("t_s,zone,sps3,level")
+
+
+def test_contact_debug_weighs_motor_output_by_time(tmp_path, capsys):
+    # Schema 3 writes a motor line only on change: a line holds until the
+    # motor's next one, so "how long it buzzed" is time, not lines.
+    sys.path.insert(0, str(REPO / "tools"))
+    try:
+        import contact_debug
+    finally:
+        sys.path.pop(0)
+    f = tmp_path / "session_t.jsonl"
+    _write(f, [{"type": "header", "schema": 3, "motor_lines": "on_change"},
+               {"type": "motor", "t_ms": 0.0, "device": "Lush", "motor": 0,
+                "d_raw": 0.5, "out": 0.5},
+               {"type": "motor", "t_ms": 1000.0, "device": "Lush", "motor": 0,
+                "d_raw": 0.0, "out": 0.0},
+               {"type": "raw", "t_ms": 3000.0, "a": "OGB/Enabled", "v": True}])
+    contact_debug.main([str(f)])
+    assert "out >1% for 1.0 of 3.0 s (2 lines)" in capsys.readouterr().out

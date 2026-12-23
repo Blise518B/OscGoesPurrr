@@ -230,6 +230,8 @@ class ToysMixin:
             text = ""
         elif st["scanning"]:
             text = "Scanning…"
+        elif st.get("waiting"):
+            text = "Next scan when the toys pause"
         elif st["next_in"] is not None:
             text = f"Next scan in {st['next_in']} s"
         else:

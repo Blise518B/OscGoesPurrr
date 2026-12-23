@@ -12,9 +12,10 @@ without re-reading the engine code.
 
 What gets logged, per the user's call:
 
-* **Router intermediates** — per motor, per router tick: the same six
-  values the Tune view streams (`d_raw`, `s_raw`, `d_shaped`,
-  `s_shaped`, `mixed`, `out`).
+* **Router intermediates** — per motor, each router tick on which they
+  changed (schema 3; schema 2 every tick): the same six values the Tune
+  view streams (`d_raw`, `s_raw`, `d_shaped`, `s_shaped`, `mixed`, `out`)
+  plus `contact`.
 * **OGB SPS inputs** — the raw `OGB/Orf/...` and `OGB/Pen/...`
   parameters from `parameter_store`. With change-diff to avoid
   re-logging every unchanged key every tick.
@@ -41,10 +42,12 @@ routing. This gives the highest possible resolution at no extra
 sample-aliasing cost (the values were freshly computed for that
 tick anyway).
 
-Implication: a 2-hour session with 4 active motors and a full vest
-loaded weighs in around **~875 MB** raw JSONL. That's accepted as
-fine for dev-style use; retention pruning + manual deletion keep
-disk usage bounded.
+Implication (schema 2, every motor every tick): a 2-hour session with
+4 active motors and a full vest loaded weighed around **~875 MB** raw
+JSONL, and a night at home 1.34 GB an hour -- 99.6 % of it motor lines
+repeating zeros for 17 motors. Since schema 3 (2026-11-28) a motor line
+is written only when that motor's values change, so an idle motor costs
+nothing; see `motor` below.
 
 If file size becomes a problem in practice, the cheapest follow-up
 is gzip-rotation on session stop (`.jsonl` → `.jsonl.gz`). Both
@@ -81,7 +84,17 @@ Event types, in encounter order:
 }
 ```
 
-### `motor` — per router tick, one event per active motor
+### `motor` — one event per motor whose values changed this tick
+
+**Schema 3 (2026-11-28): a line only on change.** A motor's line is
+written when any of its values, as recorded (4 decimals), differs from its
+last line; the motor **holds those values until its next line**. Every
+motor gets a line when a recording starts (its first tick), every part
+of a size-limited recording opens with each motor's last line at
+`t_ms` 0, and after a `dropped` marker every motor is written afresh. So
+"how long did it run" is time between lines, never a count of lines
+(`tools/contact_debug.py` weighs by time). The header says
+`"motor_lines": "on_change"`. Schema 2 files have a line every tick.
 
 ```jsonc
 {
@@ -218,6 +231,37 @@ treat the absence as "session ended abruptly" and report the last
 * A "Delete all" button in the UI clears the entire folder
   (confirmation dialog so the user can't fat-finger it).
 
+### Size limit (2026-11-28, for long debug recordings)
+
+* Settings field `max_total_gb: int` (default **0 = no limit**, so
+  nothing changes for anyone who doesn't set it) — Settings → Sessions →
+  *Keep at most*. While set it **replaces** the file count.
+* A recording is written in **parts** of a tenth of the limit
+  (`session_logger.part_bytes_for`, never under 64 MB): the first part is
+  the session's own file, the next ones `<first id>_part2`, `_part3` ….
+  Each part is a whole session file — its header is the recording's with
+  `"part": n` and `"part_of": "<first id>"`, a `raw_snapshot` (`source`
+  `"store"`) of the avatar's contacts follows when raw contacts are on,
+  its first OGB line is a full snapshot, `t_ms` runs from the part's own
+  start (`started_at_unix` + `t_ms` is still wall time), and its footer
+  says `"continues": "<next id>"`. So replay, the Sessions list and
+  `tools/contact_debug.py` take a part like any session.
+* As a recording starts and as each part begins, the writer thread
+  deletes the oldest files (by mtime) until the folder plus one whole part
+  fits — the folder never grows past the limit and keeps nine to ten
+  tenths of it. The part being written is never deleted.
+* The part size is fixed when a recording starts; a changed limit decides
+  what's kept from the next part on. A recording started without a limit
+  stays one file (so stepping the box up from *No limit* through 1 GB
+  can't prune anything mid-recording).
+* Size: schema 2 grew ~1.34 GB an hour at home (17 motors x 120 Hz,
+  99.6 % repeated zero motor lines). With motor lines on change
+  (schema 3) an idle night is a few MB an hour; two real nights with SPS
+  contacts thinned the same way came to ~80 and ~45 MB an hour. The
+  worst case is a packed club with Record raw contacts on: ~3,100
+  packets/s ≈ 0.9 GB/h, so 10 GB holds ~10 h of that and days of
+  anything else.
+
 ## Concurrency
 
 The router tick is the hot path — it must never block on disk I/O.
@@ -248,7 +292,8 @@ schema:
   "enabled":    false,        // master toggle; opt-in
   "auto_start": false,        // start a session on app launch?
   "retention":  20,           // max files kept on disk
-  "raw_contacts": false       // debug: also record raw packets (see above)
+  "raw_contacts": false,      // debug: also record raw packets (see above)
+  "max_total_gb": 0           // size limit, 0 = none (see Retention)
 }
 ```
 

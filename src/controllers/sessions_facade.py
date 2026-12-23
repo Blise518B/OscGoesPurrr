@@ -95,12 +95,18 @@ class SessionsFacade:
                              "first.")
             return None
         # Retention pruning runs on every start (not on stop, not on a
-        # timer) — see docs/SESSION_LOGGING.md.
-        try:
-            keep = self._session_settings.get_retention()
-            SessionLogger.prune(SESSIONS_DIR, keep_n=keep)
-        except Exception:
-            pass
+        # timer) — see docs/SESSION_LOGGING.md. A size limit replaces the
+        # file count: the logger keeps the folder under it, on its own
+        # thread, as the recording starts and as each part begins.
+        cap = self._session_settings.get_max_total_bytes()
+        self._session_logger.set_size_limit(cap)
+        self._session_logger.set_part_preamble(self._session_part_preamble)
+        if not cap:
+            try:
+                keep = self._session_settings.get_retention()
+                SessionLogger.prune(SESSIONS_DIR, keep_n=keep)
+            except Exception:
+                pass
         metadata = self._session_build_metadata()
         sid = self._session_logger.start(metadata)
         # Cache start time for the broadcast adapter's relative-ms math.
@@ -140,11 +146,14 @@ class SessionsFacade:
         except Exception:
             pass
         store.clear_contact_tap()
-        self._session_raw_on = False
         if not self._session_logger.is_running:
+            self._session_raw_on = False
             return
         sid = (self._session_logger.current_session or {}).get("id", "?")
+        # Raw stays "on" while the logger drains what's queued: a part
+        # that starts in that drain still opens with the avatar's contacts.
         self._session_logger.stop()
+        self._session_raw_on = False
         self._session_started_at_unix = None
         self.log_message(f"Session logging stopped → {sid}")
 
@@ -200,7 +209,8 @@ class SessionsFacade:
     def set_session_settings(self, enabled: Optional[bool] = None,
                              auto_start: Optional[bool] = None,
                              retention: Optional[int] = None,
-                             raw_contacts: Optional[bool] = None) -> None:
+                             raw_contacts: Optional[bool] = None,
+                             max_total_gb: Optional[int] = None) -> None:
         """Update one or more fields. Passing None for a field leaves
         it untouched. Cheap — the settings manager persists each
         write so the UI doesn't need a separate save call."""
@@ -213,6 +223,12 @@ class SessionsFacade:
         if raw_contacts is not None:
             self._session_settings.set_raw_contacts(bool(raw_contacts))
             self._session_raw_sync()   # takes effect in a running session
+        if max_total_gb is not None:
+            self._session_settings.set_max_total_gb(int(max_total_gb))
+            # A running recording keeps its part size; the new limit
+            # decides what's kept from its next part on.
+            self._session_logger.set_size_limit(
+                self._session_settings.get_max_total_bytes())
 
     # ------------------------------------------------------------------
     # Raw contact recording (debug)
@@ -251,6 +267,14 @@ class SessionsFacade:
     def _session_on_raw_packet(self, address: str, value: Any) -> None:
         """Store tap, on the OSC thread: queue only."""
         self._session_logger.log_raw(self._session_t_ms(), address, value)
+
+    def _session_part_preamble(self):
+        """Logger's writer thread, as a new part of a recording starts: the
+        avatar's contacts so far, so the part replays on its own -- None
+        while raw contacts aren't recorded."""
+        if not self._session_raw_on:
+            return None
+        return store.contact_snapshot(_RAW_PREFIXES)
 
     def _session_on_raw_snapshot(self, values: Dict[str, Any],
                                  types: Dict[str, str]) -> None:

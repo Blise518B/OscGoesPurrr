@@ -195,6 +195,12 @@ class TestScanNow:
         host._refresh_toy_scan()
         assert host._toy_scan_lbl.text() == "Looking for toys is off"
 
+    def test_says_a_due_scan_waits_for_the_toys_to_pause(self, host):
+        host.controller.scan.update(next_in=None, waiting=True)
+        host._refresh_toy_scan()
+        assert host._toy_scan_lbl.text() == "Next scan when the toys pause"
+        assert host._toy_scan_btn.isEnabled()          # Scan now still scans
+
     def test_scan_now_looks(self, host):
         host._toy_scan_btn.click()
         assert host.controller.scans == 1

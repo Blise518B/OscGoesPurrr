@@ -84,7 +84,7 @@
     toySleep: {}, toyAs: {}, as: { enabled: true, active_s: 1, peaked_s: 10 },
     sim: { on: true, hz: 1.0, amp: 1.0, shape: 0 }, manual: null, manualUntil: 0,
     graph: false, graphToy: 'lush', graphMotor: 0, graphChain: 0,
-    testUntil: 0, t: 0, scanAt: 24,
+    testUntil: 0, t: 0, scanAt: 24, buzzAt: -99,
     // a friend driving these toys: toy id -> [level 0..1, override]
     drive: {},
     // the shocker hub on Home and the Shockers page (demo-shockers.js);
@@ -959,7 +959,8 @@
   function tick(dt) {
     S.t += dt;
     S.scanAt -= dt;
-    if (S.scanAt <= 0) S.scanAt += 30;
+    // a due scan waits until the toys paused for 5 s, 300 s at most (the app's _toy_scan_waits)
+    if (S.scanAt <= 0 && (S.t - S.buzzAt >= 5 || S.scanAt <= -270)) S.scanAt = 30;
     if (!Chain) return;
     var pen = contactNow(), ref = null;
     TOYS.forEach(function (toy) {
@@ -983,6 +984,7 @@
         if (!S.features.intiface) out = 0;
         if (!S.off && (S.t < S.testUntil || S.t < mo.testUntil)) out = Math.max(out, mo.m.mapIntoOutputBand(TEST_LEVEL));
         if (mo.muted) out = 0;
+        if (out > 0) S.buzzAt = S.t;
         mo.out = out; mo.res = res;
         if (toy.id === S.graphToy && mi === S.graphMotor) ref = res;
       });
@@ -1000,7 +1002,7 @@
   }
 
   function paint() {
-    var scan = 'Next scan in ' + Math.max(1, Math.ceil(S.scanAt)) + ' s', ns = $('.js-nextscan');
+    var scan = S.scanAt <= 0 ? 'Next scan when the toys pause' : 'Next scan in ' + Math.ceil(S.scanAt) + ' s', ns = $('.js-nextscan');
     if (ns.textContent !== scan) ns.textContent = scan;
     $$('.o-toy[data-toy]').forEach(function (toyEl) {
       var id = toyEl.getAttribute('data-toy'), ms = motors[id];

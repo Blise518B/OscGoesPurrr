@@ -321,6 +321,24 @@ HAPTIC_IDLE_RATE = 0.1
 # physical toy ever backlogs.
 HAPTIC_MAX_SEND_HZ = 60
 
+# --- What one toy's Bluetooth link can carry (send_gate.try_paced) ---
+# Measured 2026-12-07 on a Lovense Gemini: on the desk its link takes ~120
+# writes/s, but in use, among a lot of other Bluetooth gear, it carried ~11
+# while OGP asked for ~20 -- and Windows queues the rest without a word, so a
+# 70 s touch left a minute-long tail.
+# So a toy's motors (vibrate / oscillate / constrict / rotate) share one
+# budget of TOY_WRITES_PER_S writes, and a change of at most TOY_WOBBLE_BAND of
+# the range (one step of a 20-step toy) waits until it has held
+# TOY_WOBBLE_HOLD_MS. A stop is never held back by either; a start from rest
+# only by the budget. Simulated on a recording: ~9 writes/s, about 2 steps
+# of 20 from the wanted level on average (1 today).
+TOY_WRITES_PER_S = 10
+TOY_WOBBLE_HOLD_MS = 200.0
+TOY_WOBBLE_BAND = 0.05
+# Which kinds share it: the motors. Linear toys have their own path; LEDs,
+# heat and spray keep the plain one.
+PACED_KINDS = frozenset({"vibrate", "oscillate", "constrict", "rotate"})
+
 # --- Linear actuator (stroker) send shaping ---
 # Linear features get their own, lower send cap. Since Buttplug Spec v4 the
 # server enforces a per-device message gap and COALESCES anything faster
@@ -378,6 +396,14 @@ AUTO_REFRESH_RATE_S = 30.0
 TOY_SCAN_SECONDS = 2.0
 TOY_SEARCH_RATE_S = 5
 TOY_SEARCH_RATE_RANGE = (3, 60)
+# And while a connected toy buzzes (or did within TOY_SCAN_QUIET_S) that
+# background scan waits for a pause (2026-12-07, after the Gemini's backlog:
+# scanning takes radio time its link needed). Except while a toy that was
+# connected this launch is missing -- the scan is how it comes back -- and
+# never past TOY_SCAN_MAX_GAP_S since the last scan, so a toy switched on in
+# the middle of a long session is still found. Scan now always scans.
+TOY_SCAN_QUIET_S = 5.0
+TOY_SCAN_MAX_GAP_S = 300.0
 
 # --- OGP avatar parameters (VRChat expression-menu control) ---
 # Stored/compared in the bare parameter_store form (the OSC prefix is

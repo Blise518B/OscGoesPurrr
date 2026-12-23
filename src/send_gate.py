@@ -24,12 +24,28 @@ without a connection, a loop, or the buttplug package:
 * **Record-on-grant** — a granted send records the value and timestamp
   atomically; a denial leaves state untouched so the newest value is
   retried on the next tick. The loop never updates the books by hand.
+* **What one Bluetooth link carries** (`try_paced`, a toy's motors; 2026-12-07,
+  a Lovense Gemini ran a minute behind after a long touch). Windows
+  takes a Bluetooth write in a millisecond however far behind the link is
+  and queues the rest unseen, and the toy server answers OK on enqueue, so
+  nothing upstream ever learns of a backlog. In use the Gemini's link
+  carried ~11 writes/s while OGP asked for ~20 (both motors, one write
+  each), so the queue grew for as long as the touch lasted. Paced motors
+  therefore: compare in the toy's own steps (a level that lands on the step
+  already sent is no write at all); a nonzero change of at most
+  `wobble_band` of the range, from a nonzero step, waits until it has held
+  `wobble_hold_ms` (a one-step wobble is mostly noise); and a toy's motors
+  share one budget, a write every `toy_gap_ms` at most -- the motor written
+  longest ago goes first, a jump before a wobble. A stop is never held
+  by either, and a start from rest only by the toy's budget, so the edge
+  latency stays as it was.
 
 Pure Python: no asyncio, no I/O, no Qt. Single-threaded by contract — the
 engine only touches it from its own event loop.
 """
 
-from typing import Dict, Optional, Tuple
+import math
+from typing import Dict, Optional, Sequence, Tuple
 
 from haptic_actuators import compute_send_duration_ms
 
@@ -37,17 +53,39 @@ from haptic_actuators import compute_send_duration_ms
 FeatureKey = Tuple[str, int]
 
 
+def level_step(value: float, steps: int) -> int:
+    """The step the toy server makes of a 0-1 level -- buttplug's own
+    `convert_to_step` (ceil), so any level above zero is at least step 1
+    and the two never disagree about which step a level is."""
+    if value <= 0.0:
+        return 0
+    return int(math.ceil(value * steps))
+
+
 class FeatureSendGate:
     """Send bookkeeping + decision rules for one engine's features."""
 
-    def __init__(self, default_interval_ms: float) -> None:
+    def __init__(self, default_interval_ms: float, *,
+                 toy_gap_ms: float = 0.0, wobble_hold_ms: float = 0.0,
+                 wobble_band: float = 0.0) -> None:
         self.default_interval_ms = float(default_interval_ms)
+        # Paced motors (try_paced): the least time between two writes to one
+        # toy, how long a small change must hold, and how small "small" is
+        # (a fraction of the range; never less than one step).
+        self.toy_gap_ms = float(toy_gap_ms)
+        self.wobble_hold_ms = float(wobble_hold_ms)
+        self.wobble_band = float(wobble_band)
         # Last value actually sent (0-1 level or stroke position).
         self.last_sent: Dict[FeatureKey, float] = {}
         # Last send time (ms, caller's clock — time.monotonic()*1000).
         self.last_send_ms: Dict[FeatureKey, float] = {}
         # "A fire-and-forget send is in flight" flags.
         self.inflight: Dict[FeatureKey, bool] = {}
+        # Paced motors: their step count, the step they want and since when,
+        # and each toy's last write (by device name).
+        self.steps: Dict[FeatureKey, int] = {}
+        self.wanted: Dict[FeatureKey, Tuple[int, float]] = {}
+        self.last_toy_send_ms: Dict[str, float] = {}
 
     # ------------------------------------------------------------ decisions
     def can_send(self, key: FeatureKey, now_ms: float,
@@ -107,10 +145,69 @@ class FeatureSendGate:
 
     def is_pending(self, key: FeatureKey, target: float) -> bool:
         """True while a continuous feature's newest target hasn't been sent
-        -- what try_continuous holds back for the cap or an in-flight send.
-        The engine keeps passing while one is (a stop must still go out when
-        nothing changes again); same never-sent-is-0.0 rule."""
-        return target != self.last_sent.get(key, 0.0)
+        -- what try_continuous / try_paced hold back for the cap, the toy's
+        budget, a wobble's hold or an in-flight send. The engine keeps
+        passing while one is (a stop must still go out when nothing changes
+        again); same never-sent-is-0.0 rule. A paced motor compares steps."""
+        sent = self.last_sent.get(key, 0.0)
+        steps = self.steps.get(key)
+        if steps:
+            return level_step(target, steps) != level_step(sent, steps)
+        return target != sent
+
+    # ------------------------------------------------------------ paced
+    def _band(self, steps: int) -> int:
+        """How many steps count as a wobble on a toy with `steps` steps."""
+        if self.wobble_band <= 0.0:
+            return 0
+        return max(1, int(steps * self.wobble_band + 1e-9))
+
+    def _note_want(self, key: FeatureKey, step: int, now_ms: float) -> float:
+        """Remember the step this motor wants; returns since when."""
+        held = self.wanted.get(key)
+        if held is None or held[0] != step:
+            self.wanted[key] = (step, now_ms)
+            return now_ms
+        return held[1]
+
+    def paced_order(self, items: Sequence[tuple], now_ms: float) -> list:
+        """A toy's paced motors in the order they may take its budget:
+        stops first, then jumps before wobbles, then whichever was written
+        longest ago -- so two motors that both keep changing take turns.
+        Each item starts with (key, target, steps); the rest rides along."""
+        def rank(item):
+            key, target, steps = item[0], item[1], item[2]
+            want = level_step(target, steps)
+            sent = level_step(self.last_sent.get(key, 0.0), steps)
+            self._note_want(key, want, now_ms)
+            return (want != 0, abs(want - sent) <= self._band(steps),
+                    self.last_send_ms.get(key, float("-inf")))
+        return sorted(items, key=rank)
+
+    def try_paced(self, key: FeatureKey, target: float, steps: int,
+                  now_ms: float) -> bool:
+        """Grant a send to a motor of a toy on a link that can't take
+        everything (see the module docstring). Records the send, and the
+        toy's budget, on grant."""
+        self.steps[key] = steps
+        want = level_step(target, steps)
+        sent = level_step(self.last_sent.get(key, 0.0), steps)
+        since = self._note_want(key, want, now_ms)
+        if want == sent:
+            return False                    # the toy is on that step already
+        if not self.can_send(key, now_ms):
+            return False
+        if want != 0:                       # a stop is never held back
+            if (sent != 0 and abs(want - sent) <= self._band(steps)
+                    and now_ms - since < self.wobble_hold_ms):
+                return False                # a wobble: wait until it holds
+            last_toy = self.last_toy_send_ms.get(key[0])
+            if last_toy is not None and now_ms - last_toy < self.toy_gap_ms:
+                return False                # the toy's link is busy
+        self.last_sent[key] = target
+        self.last_send_ms[key] = now_ms
+        self.last_toy_send_ms[key[0]] = now_ms
+        return True
 
     # ------------------------------------------------------------ in-flight
     def set_inflight(self, key: FeatureKey, flag: bool) -> None:
@@ -126,10 +223,15 @@ class FeatureSendGate:
         self.last_sent.clear()
         self.last_send_ms.clear()
         self.inflight.clear()
+        self.steps.clear()
+        self.wanted.clear()
+        self.last_toy_send_ms.clear()
 
     def forget_device(self, device_name: str) -> None:
         """Drop all state for one device (unplugged / powered off) so a key
         reused by a later reconnect starts from a clean slate."""
-        for d in (self.last_sent, self.last_send_ms, self.inflight):
+        for d in (self.last_sent, self.last_send_ms, self.inflight,
+                  self.steps, self.wanted):
             for k in [k for k in d if k[0] == device_name]:
                 d.pop(k, None)
+        self.last_toy_send_ms.pop(device_name, None)

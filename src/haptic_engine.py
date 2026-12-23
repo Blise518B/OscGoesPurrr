@@ -26,6 +26,10 @@ from constants import (
     LINEAR_MAX_SEND_HZ,
     LINEAR_MAX_SEND_INTERVAL_MS,
     LINEAR_MIN_POSITION_DELTA,
+    PACED_KINDS,
+    TOY_WOBBLE_BAND,
+    TOY_WOBBLE_HOLD_MS,
+    TOY_WRITES_PER_S,
 )
 from haptic_actuators import (
     LinearActuator,
@@ -91,6 +95,21 @@ def _classify_feature(feature) -> Tuple[Optional[str], Optional[OutputType]]:
     return None, None
 
 
+def _step_count(feature, output_type) -> Optional[int]:
+    """How many steps the toy server gives this output (20 for a Lovense
+    vibe), or None when it doesn't say -- such a feature keeps the plain
+    send-on-change path."""
+    try:
+        n = feature.step_count(output_type)
+    except Exception:
+        return None
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
 def get_motor_features_for_device(device) -> List[Tuple[str, OutputType, object]]:
     """Return `[(kind, output_type, feature), ...]` for every controllable feature on
     a device, preserving the device's own feature index order.
@@ -154,8 +173,13 @@ class HapticEngine:
         # testable; see that module's docstring for the full rationale. Sends
         # themselves stay fire-and-forget (mirrors OGB's `sendAndForget`) so
         # the worker loop never blocks on Intiface's ack round-trip.
+        # A toy's motors also share what its Bluetooth link can carry
+        # (FeatureSendGate.try_paced, constants.TOY_WRITES_PER_S).
         self._send_gate = FeatureSendGate(
-            1000.0 / max(1.0, float(HAPTIC_MAX_SEND_HZ)))
+            1000.0 / max(1.0, float(HAPTIC_MAX_SEND_HZ)),
+            toy_gap_ms=1000.0 / max(1.0, float(TOY_WRITES_PER_S)),
+            wobble_hold_ms=TOY_WOBBLE_HOLD_MS,
+            wobble_band=TOY_WOBBLE_BAND)
         # Linear actuators use their own, lower cap (LINEAR_MAX_SEND_HZ —
         # Intiface coalesces strokers to ~one flush per 50 ms anyway); their
         # physics still ticks every loop, independent of the cap.
@@ -224,6 +248,10 @@ class HapticEngine:
         self._wake: Optional[asyncio.Event] = None
         self._wake_asked = False
 
+        # When a level last moved to, from or above zero (monotonic s), for
+        # seconds_since_toys_buzzed; None until a toy first has a level.
+        self._last_level_at: Optional[float] = None
+
     def update_target(self, device_name: str, motor_idx: int, target_val: float):
         """Thread-safe entry point for the Main Thread to command hardware.
 
@@ -239,8 +267,11 @@ class HapticEngine:
             v = 0.0
         v = min(max(v, 0.0), 1.0)
         key = (device_name, motor_idx)
-        if self.device_targets.get(key) != v:
+        old = self.device_targets.get(key)
+        if old != v:
             self.device_targets[key] = v
+            if v > 0.0 or (old or 0.0) > 0.0:
+                self._last_level_at = time.monotonic()   # see seconds_since_toys_buzzed
             self._request_wake()
 
     def _request_wake(self) -> None:
@@ -452,6 +483,23 @@ class HapticEngine:
             return [d.name for d in self.buttplug_client.devices.values()]
         except Exception:
             return []
+
+    def seconds_since_toys_buzzed(self) -> Optional[float]:
+        """0 while a connected toy has a level above zero, else the seconds
+        since one last had; None when none has this launch (or none is
+        connected). The background toy scan waits on it: a scan shares the
+        radio with the toys' own links (IntifaceFacade._toy_scan_waits).
+        Any thread: reads a copy of the targets."""
+        names = set(self.list_connected_device_names())
+        if not names:
+            return None
+        for (name, _idx), v in list(self.device_targets.items()):
+            if v > 0.0 and name in names:
+                return 0.0
+        at = self._last_level_at
+        if at is None:
+            return None
+        return max(0.0, time.monotonic() - at)
 
     def get_motor_count_map(self) -> Dict[str, int]:
         """`{device_name: motor_count}` for every connected device.
@@ -1070,8 +1118,18 @@ class HapticEngine:
                             pace = HAPTIC_POLL_RATE     # held back: retry soon
 
                     # --- Per-feature dispatch ---------------------------------------
+                    # A toy's motors share what its Bluetooth link can carry:
+                    # gathered here, sent below in the gate's order.
+                    paced = []
                     for motor_idx, (kind, output_type, feature) in enumerate(features):
                         target = self.device_targets.get((device_name, motor_idx), 0.0)
+
+                        if kind in PACED_KINDS:
+                            steps = _step_count(feature, output_type)
+                            if steps:
+                                paced.append(((device_name, motor_idx), target,
+                                              steps, feature, output_type))
+                                continue
 
                         if kind in LINEAR_KINDS:
                             # The physics moves between target changes too
@@ -1143,6 +1201,20 @@ class HapticEngine:
                                 device_name, motor_idx,
                                 feature.run_output(DeviceOutputCommand(output_type, target)),
                             )
+
+                    # --- The toy's motors, within its link's budget -----------------
+                    # Stops first, then jumps, then whoever waited longest
+                    # (FeatureSendGate.paced_order / try_paced). Held: the
+                    # newest value goes out on a later pass, latest-wins.
+                    for key, target, steps, feature, output_type in \
+                            self._send_gate.paced_order(paced, now_ms):
+                        if self._send_gate.try_paced(key, target, steps, now_ms):
+                            self._dispatch_output(
+                                key[0], key[1],
+                                feature.run_output(DeviceOutputCommand(output_type, target)),
+                            )
+                        elif self._send_gate.is_pending(key, target):
+                            pace = HAPTIC_POLL_RATE
 
             # Until the next change (update_target / a finished send wakes the
             # nap at once), or HAPTIC_POLL_RATE while something above still

@@ -110,7 +110,7 @@ class TestLifecycle:
         lines = _read_lines(_session_file(tmp_path, sid))
         assert len(lines) >= 2
         assert lines[0]["type"] == "header"
-        assert lines[0]["schema"] == 2
+        assert lines[0]["schema"] == 3
         assert lines[0]["profile"] == "Default"
         assert lines[0]["router_hz"] == 90
         assert "started_at" in lines[0]
@@ -224,6 +224,78 @@ class TestMotorEvents:
         logger.stop()
         motors = _events_of(_read_lines(_session_file(tmp_path, sid)), "motor")
         assert motors[0]["motor"] == 2
+
+
+class TestMotorOnChange:
+    """A motor line only when that motor's values change (schema 3)."""
+
+    def _motors(self, tmp_path, sid):
+        return _events_of(_read_lines(_session_file(tmp_path, sid)), "motor")
+
+    def test_unchanged_ticks_are_left_out(self, tmp_path):
+        logger = SessionLogger(tmp_path)
+        sid = logger.start({})
+        for t in range(100):                         # idle: zeros every tick
+            logger.log_motor(t, "Lush", 0, 0, 0, 0, 0, 0, 0, 0)
+        logger.log_motor(100, "Lush", 0, 0.5, 0, 0.5, 0, 0.5, 0.4, 0.5)
+        logger.log_motor(101, "Lush", 0, 0.5, 0, 0.5, 0, 0.5, 0.4, 0.5)
+        logger.log_motor(102, "Lush", 0, 0, 0, 0, 0, 0, 0, 0)
+        logger.stop()
+        assert [(m["t_ms"], m["out"]) for m in self._motors(tmp_path, sid)] == [
+            (0.0, 0.0), (100.0, 0.4), (102.0, 0.0)]
+
+    def test_a_change_below_the_recorded_decimals_is_no_change(self, tmp_path):
+        logger = SessionLogger(tmp_path)
+        sid = logger.start({})
+        logger.log_motor(0, "Lush", 0, 0.5, 0, 0.5, 0, 0.5, 0.4)
+        logger.log_motor(1, "Lush", 0, 0.50001, 0, 0.5, 0, 0.5, 0.4)
+        logger.log_motor(2, "Lush", 0, 0.5002, 0, 0.5, 0, 0.5, 0.4)
+        logger.stop()
+        assert [m["d_raw"] for m in self._motors(tmp_path, sid)] == [0.5, 0.5002]
+
+    def test_each_motor_on_its_own(self, tmp_path):
+        logger = SessionLogger(tmp_path)
+        sid = logger.start({})
+        for t in range(5):
+            logger.log_motor(t, "Lush", 0, 0, 0, 0, 0, 0, 0)
+            logger.log_motor(t, "Lush", 1, t / 10, 0, 0, 0, 0, 0)
+            logger.log_motor(t, "Edge", 0, 0, 0, 0, 0, 0, 0)
+        logger.stop()
+        keys = [(m["device"], m["motor"]) for m in self._motors(tmp_path, sid)]
+        assert keys.count(("Lush", 0)) == 1 and keys.count(("Edge", 0)) == 1
+        assert keys.count(("Lush", 1)) == 5
+
+    def test_every_recording_starts_with_each_motor_written(self, tmp_path):
+        logger = SessionLogger(tmp_path)
+        logger.start({})
+        logger.log_motor(0, "Lush", 0, 0, 0, 0, 0, 0, 0)
+        logger.stop()
+        sid = logger.start({})
+        logger.log_motor(0, "Lush", 0, 0, 0, 0, 0, 0, 0)
+        logger.stop()
+        assert len(self._motors(tmp_path, sid)) == 1
+
+    def test_after_a_drop_every_motor_is_written_afresh(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(sl, "QUEUE_HIGH_WATER", 5)
+        monkeypatch.setattr(sl, "DROP_BATCH_SIZE", 3)
+        logger = SessionLogger(tmp_path)
+        sid = logger.start({})
+        logger.log_motor(0, "Idle", 0, 0, 0, 0, 0, 0, 0)
+        for i in range(200):
+            logger.log_motor(i, "Busy", 0, i / 1000, 0, 0, 0, 0, 0)
+        logger.log_motor(999, "Idle", 0, 0, 0, 0, 0, 0, 0)
+        logger.stop()
+        lines = _read_lines(_session_file(tmp_path, sid))
+        assert _events_of(lines, "dropped")
+        idle = [m for m in _events_of(lines, "motor") if m["device"] == "Idle"]
+        assert idle and idle[-1]["t_ms"] == 999.0
+
+    def test_header_says_how_to_read_them(self, tmp_path):
+        logger = SessionLogger(tmp_path)
+        sid = logger.start({})
+        logger.stop()
+        head = _read_lines(_session_file(tmp_path, sid))[0]
+        assert head["schema"] == 3 and head["motor_lines"] == "on_change"
 
 
 # ----------------------------------------------------------
@@ -435,6 +507,156 @@ class TestStaticLibrary:
 
 
 # ----------------------------------------------------------
+# Size limit: parts, and the oldest files go
+# ----------------------------------------------------------
+
+def _write_old(dir_path, name, size, mtime):
+    f = dir_path / f"{name}.jsonl"
+    f.write_bytes(b"x" * size)
+    os.utime(f, (mtime, mtime))
+    return f
+
+
+class TestSizeLimit:
+
+    def test_prune_to_size_takes_the_oldest_first(self, tmp_path):
+        for i in range(4):
+            _write_old(tmp_path, f"session_x_{i}", 100, 1000 + i)
+        (tmp_path / "notes.txt").write_bytes(b"y" * 1000)
+        assert SessionLogger.prune_to_size(tmp_path, 250) == 2
+        assert sorted(p.stem for p in tmp_path.glob("session_*.jsonl")) == [
+            "session_x_2", "session_x_3"]
+        assert (tmp_path / "notes.txt").exists()
+
+    def test_prune_to_size_never_takes_a_kept_file(self, tmp_path):
+        _write_old(tmp_path, "session_live", 500, 900)    # oldest, but kept
+        _write_old(tmp_path, "session_old", 100, 1000)
+        assert SessionLogger.prune_to_size(
+            tmp_path, 100, keep=("session_live.jsonl",)) == 1
+        assert [p.stem for p in tmp_path.glob("session_*.jsonl")] == [
+            "session_live"]
+
+    def test_parts_each_a_session_of_their_own(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(sl, "PART_MIN_BYTES", 1)
+        logger = SessionLogger(tmp_path)
+        logger.set_size_limit(40_000)                     # parts of 4,000 B
+        logger.set_part_preamble(
+            lambda: ({"OGB/Pen/T/LengthMult2": 0.2},
+                     {"OGB/Pen/T/LengthMult2": "f"}))
+        sid = logger.start({"profile": "P"})
+        t0 = logger.current_session["started_at_unix"]
+        for i in range(120):                              # ~22 KB of lines
+            t = (time.time() - t0) * 1000.0
+            logger.log_motor(t, "Lush", 0, i / 1000, 0, 0.5, 0, 0.5, 0.4)
+            time.sleep(0.001)
+        logger.stop()
+        files = sorted(tmp_path.glob("session_*.jsonl"),
+                       key=lambda p: (len(p.stem), p.stem))
+        assert files[0].stem == sid
+        assert len(files) >= 4
+        for n, f in enumerate(files, start=1):
+            lines = _read_lines(f)
+            head, foot = lines[0], lines[-1]
+            assert head["type"] == "header" and head["profile"] == "P"
+            assert head["part"] == n
+            assert foot["type"] == "footer"
+            assert foot["event_count"] == len(lines) - 1
+            if n > 1:
+                assert f.stem == f"{sid}_part{n}"
+                assert head["part_of"] == sid
+                assert lines[1]["type"] == "raw_snapshot"
+                assert lines[1]["source"] == "store"
+                assert lines[1]["params"] == {"OGB/Pen/T/LengthMult2": 0.2}
+                assert lines[2]["type"] == "motor" and lines[2]["t_ms"] == 0.0
+            if f is not files[-1]:
+                assert foot["continues"] == files[n].stem
+            else:
+                assert "continues" not in foot
+            # Times run from the part's own start, so its header's start
+            # plus a line's time is still that line's wall-clock time.
+            motors = _events_of(lines, "motor")
+            assert motors and motors[0]["t_ms"] < 500.0
+            first_wall = head["started_at_unix"] + motors[0]["t_ms"] / 1000.0
+            assert t0 <= first_wall + 0.01 <= time.time() + 0.02
+
+    def test_the_folder_stays_under_the_limit(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(sl, "PART_MIN_BYTES", 1)
+        for i in range(5):
+            _write_old(tmp_path, f"session_old_{i}", 3_000, 1000 + i)
+        logger = SessionLogger(tmp_path)
+        logger.set_size_limit(10_000)                     # parts of 1,000 B
+        logger.start({})
+        for i in range(200):
+            logger.log_motor(i, "Lush", 0, i / 1000, 0, 0.5, 0, 0.5, 0.4)
+        logger.stop()
+        total = sum(p.stat().st_size for p in tmp_path.glob("session_*.jsonl"))
+        # A part ends past its size by one line and its footer at most.
+        assert total <= 10_000 + 1_000
+        assert not (tmp_path / "session_old_0.jsonl").exists()
+
+    def test_older_files_go_as_a_limited_recording_starts(self, tmp_path):
+        _write_old(tmp_path, "session_old_0", 6_000, 1000)
+        _write_old(tmp_path, "session_old_1", 6_000, 1001)
+        logger = SessionLogger(tmp_path)
+        logger.set_size_limit(sl.PART_MIN_BYTES + 10_000)
+        logger.start({})
+        logger.stop()
+        names = {p.stem for p in tmp_path.glob("session_*.jsonl")}
+        assert "session_old_0" not in names and "session_old_1" in names
+
+    def test_no_limit_writes_one_file_as_before(self, tmp_path):
+        logger = SessionLogger(tmp_path)
+        sid = logger.start({})
+        for i in range(50):
+            logger.log_motor(i, "Lush", 0, i / 1000, 0, 0.5, 0, 0.5, 0.4)
+        logger.stop()
+        assert [p.stem for p in tmp_path.glob("session_*.jsonl")] == [sid]
+        lines = _read_lines(_session_file(tmp_path, sid))
+        assert "part" not in lines[0]
+        assert lines[-1]["event_count"] == len(lines) - 1
+
+    def test_a_new_limit_waits_for_the_next_recording(self, tmp_path,
+                                                      monkeypatch):
+        # Stepping the setting up from No limit passes through 1 GB: that
+        # must not cut a running recording into parts and prune at once.
+        monkeypatch.setattr(sl, "PART_MIN_BYTES", 1)
+        _write_old(tmp_path, "session_old", 5_000, 1000)
+        logger = SessionLogger(tmp_path)
+        sid = logger.start({})
+        logger.set_size_limit(2_000)
+        for i in range(100):
+            logger.log_motor(i, "Lush", 0, i / 1000, 0, 0.5, 0, 0.5, 0.4)
+        logger.stop()
+        assert {p.stem for p in tmp_path.glob("session_*.jsonl")} == {
+            sid, "session_old"}
+
+
+class TestSizeLimitSetting:
+
+    @pytest.fixture
+    def mgr(self, tmp_path, monkeypatch):
+        import settings.sessions as ss
+        monkeypatch.setattr(ss, "SESSIONS_SETTINGS_FILE",
+                            str(tmp_path / "sessions_settings.json"))
+        return ss.SessionSettingsManager()
+
+    def test_off_by_default(self, mgr):
+        assert mgr.get_max_total_gb() == 0
+        assert mgr.get_max_total_bytes() == 0
+        assert mgr.snapshot()["max_total_gb"] == 0
+
+    def test_gb_as_windows_counts_them_and_clamped(self, mgr):
+        mgr.set_max_total_gb(10)
+        assert mgr.get_max_total_bytes() == 10 * 1024 ** 3
+        mgr.set_max_total_gb(-3)
+        assert mgr.get_max_total_gb() == 0
+        mgr.set_max_total_gb(10 ** 9)
+        assert mgr.get_max_total_gb() == mgr.MAX_TOTAL_GB_MAX
+        mgr.settings["max_total_gb"] = "junk"
+        assert mgr.get_max_total_gb() == 0
+
+
+# ----------------------------------------------------------
 # Back-pressure: dropped events emit a marker
 # ----------------------------------------------------------
 
@@ -453,7 +675,7 @@ class TestBackPressure:
         # Pump way more motor events than the lowered high-water
         # mark, faster than the worker can drain.
         for i in range(200):
-            logger.log_motor(i, "d", 0, 0.1, 0, 0.1, 0, 0.1, 0.1)
+            logger.log_motor(i, "d", 0, i / 1000, 0, 0.1, 0, 0.1, 0.1)
         logger.stop()
         lines = _read_lines(_session_file(tmp_path, sid))
         # We expect at least one `dropped` marker, and the footer's

@@ -15,7 +15,9 @@ a session recorded with Settings -> Sessions -> Record raw contacts: then it
    the recorded arrival times) and samples each zone at --hz: what the
    router reads -- touch level and VRChat's speed, depth self / others,
    the plug length a socket measured -- with every filter on;
-4. sums the toys' recorded outputs (the `motor` lines), to set beside 3.
+4. sums the toys' recorded outputs (the `motor` lines), to set beside 3 --
+   weighed by time, since a motor holds a line's values until its next one
+   (schema 3 writes a line only on change; schema 2 every tick).
 
 Without raw lines it falls back to the per-tick OGB stream for 1-3 (no
 packet timing, and the plug lengths as the app derived them then).
@@ -64,10 +66,14 @@ def _resolve(arg):
 
 
 def _load(path):
-    # Motor lines are totalled while reading -- the session logger writes
-    # every motor every tick, millions of lines in a long session.
+    # Motor lines are totalled while reading -- millions of them in a long
+    # schema-2 session (every motor every tick). Each holds until the
+    # motor's next line, so time is what's added up, not lines.
     header, raw, ogb = {}, [], []
-    motor = defaultdict(lambda: {"n": 0, "live": 0, "out": 0.0, "d_raw": 0.0})
+    motor = defaultdict(lambda: {"n": 0, "live_s": 0.0, "span_s": 0.0,
+                                 "out": 0.0, "d_raw": 0.0,
+                                 "t": None, "last_out": 0.0})
+    t_end = 0.0
     with open(path, "r", encoding="utf-8") as f:
         for line in f:
             try:
@@ -78,6 +84,7 @@ def _load(path):
                 continue
             kind = ev.get("type")
             t = float(ev.get("t_ms", 0.0) or 0.0)
+            t_end = max(t_end, t)
             if kind == "header":
                 header = ev
             elif kind == "raw":
@@ -86,16 +93,31 @@ def _load(path):
                 raw.append((t, len(raw), "s", ev))
             elif kind in ("ogb", "ogb_snapshot"):
                 ogb.append((t, kind == "ogb_snapshot", ev.get("params") or {}))
+            elif kind == "footer":
+                # Where the recording ends: a motor's last line holds to here.
+                t_end = max(t_end, float(ev.get("duration_s", 0) or 0) * 1000.0)
             elif kind == "motor":
                 m = motor[(ev.get("device"), ev.get("motor"))]
                 out = float(ev.get("out", 0) or 0)
+                _hold(m, t)
                 m["n"] += 1
-                m["live"] += out > 0.01
+                m["t"], m["last_out"] = t, out
                 m["out"] = max(m["out"], out)
                 m["d_raw"] = max(m["d_raw"], float(ev.get("d_raw", 0) or 0))
+    for m in motor.values():
+        _hold(m, t_end)                       # the last line holds to the end
     raw.sort(key=lambda r: (r[0], r[1]))
     ogb.sort(key=lambda r: r[0])
     return header, raw, ogb, motor
+
+
+def _hold(m, t):
+    """The motor's previous line held until `t` (ms)."""
+    if m["t"] is not None and t > m["t"]:
+        held = (t - m["t"]) / 1000.0
+        m["span_s"] += held
+        if m["last_out"] > 0.01:
+            m["live_s"] += held
 
 
 def _fmt(v):
@@ -254,7 +276,8 @@ def report_motors(motor):
         return
     for (dev, idx), m in sorted(motor.items(), key=lambda kv: str(kv[0])):
         print(f"  {dev} motor {idx}: peak out {m['out']:.3f}, peak input "
-              f"{m['d_raw']:.3f}, out >1% in {m['live']}/{m['n']} ticks")
+              f"{m['d_raw']:.3f}, out >1% for {m['live_s']:.1f} of "
+              f"{m['span_s']:.1f} s ({m['n']} lines)")
 
 
 def main(argv=None):

@@ -1,1 +1,0 @@
-"use strict";(globalThis.webpackChunkoscgoespurrr_guide||=[]).push([[9647],{1553(e,r,s){s.r(r),s.d(r,{default:()=>i});s(2190);var u=s(3582),a=s(2487),c=s(28),o=s(7381),t=s(310),d=s(2382);function i(e){return(0,d.jsx)(c.e3,{className:(0,u.A)(a.G.wrapper.docsPages),children:(0,d.jsx)(t.A,{children:(0,o.v)(e.route.routes)})})}}}]);

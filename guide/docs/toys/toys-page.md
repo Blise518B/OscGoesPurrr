@@ -18,6 +18,10 @@ OGP looks for toys by itself: every few seconds while no toy is connected,
 every 30 seconds while one is. **Scan now** looks right away, for a toy you
 just switched on. Beside it, OGP says when it looks next.
 
+While a toy buzzes, looking by itself waits for a pause (five minutes at
+most): a scan takes Bluetooth time the toys need. If a toy drops out, OGP
+keeps looking so it can come back.
+
 ## Toy server
 
 Whether the toy server is **CONNECTED** and where it runs: built in, on this

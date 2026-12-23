@@ -147,6 +147,32 @@ class SessionsMixin:
         ret_row.addStretch(1)
         play.addLayout(ret_row)
 
+        cap_row = _hbox(0, 8)
+        cap_row.addWidget(QLabel("Keep at most:"))
+        self.sessions_cap_spin = QSpinBox()
+        self.sessions_cap_spin.setRange(0, 1000)
+        self.sessions_cap_spin.setSingleStep(1)
+        self.sessions_cap_spin.setSuffix(" GB")
+        self.sessions_cap_spin.setSpecialValueText("No limit")
+        # Saved on Enter or leaving the box, not per keystroke: typing
+        # "10" must never pass through a 1 GB limit on its way.
+        self.sessions_cap_spin.setKeyboardTracking(False)
+        self.sessions_cap_spin.setToolTip(
+            "Keeps the sessions folder under this size, for a long debug "
+            "recording that mustn't fill the disk. A recording is written in "
+            "parts of a tenth of it, each replayable on its own, and as each "
+            "part starts the oldest files are deleted. Replaces the file "
+            "count while set; a new limit applies from the next part, a "
+            "recording already running without one keeps going in one piece. "
+            "No limit by default."
+        )
+        self.sessions_cap_spin.valueChanged.connect(
+            lambda v: self._on_sessions_pref_changed(max_total_gb=int(v))
+        )
+        cap_row.addWidget(self.sessions_cap_spin)
+        cap_row.addStretch(1)
+        play.addLayout(cap_row)
+
         self.sessions_dir_label = QLabel("")
         self.sessions_dir_label.setProperty("role", "muted")
         self.sessions_dir_label.setWordWrap(True)
@@ -252,6 +278,11 @@ class SessionsMixin:
         rt = int(settings.get("retention", 20))
         if self.sessions_retention_spin.value() != rt:
             self.sessions_retention_spin.setValue(rt)
+        cap = int(settings.get("max_total_gb", 0) or 0)
+        if self.sessions_cap_spin.value() != cap:
+            self.sessions_cap_spin.setValue(cap)
+        # The size limit replaces the file count while it is set.
+        self.sessions_retention_spin.setEnabled(cap == 0)
         # Auto-start is only meaningful when the master toggle is on.
         # Grey it out (still readable) when the master is off so the
         # dependency is obvious.
@@ -263,10 +294,12 @@ class SessionsMixin:
             self.sessions_state_label.setText("Recording")
             self.sessions_state_label.setProperty("role", "success")
             self.sessions_current_label.setText(f"{active.get('id', '?')}")
+            part = int(active.get("part", 1) or 1)
             self.sessions_stats_label.setText(
                 f"Duration {_fmt_duration(active.get('duration_s', 0.0))}  •  "
                 f"{int(active.get('event_count', 0)):,} events  •  "
                 f"{_fmt_bytes(int(active.get('file_size_bytes', 0)))} on disk"
+                + (f" (part {part})" if part > 1 else "")
                 + (
                     f"  •  {int(active.get('dropped_count', 0)):,} dropped"
                     if int(active.get("dropped_count", 0)) > 0 else ""
@@ -388,13 +421,14 @@ class SessionsMixin:
     def _on_sessions_pref_changed(self, enabled: Optional[bool] = None,
                                   auto_start: Optional[bool] = None,
                                   retention: Optional[int] = None,
-                                  raw_contacts: Optional[bool] = None) -> None:
+                                  raw_contacts: Optional[bool] = None,
+                                  max_total_gb: Optional[int] = None) -> None:
         if self._is_updating_sessions:
             return
         try:
             self.controller.set_session_settings(
                 enabled=enabled, auto_start=auto_start, retention=retention,
-                raw_contacts=raw_contacts,
+                raw_contacts=raw_contacts, max_total_gb=max_total_gb,
             )
         except Exception as e:
             self.log_message(f"Session settings save failed: {e}")

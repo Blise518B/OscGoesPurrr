@@ -29,23 +29,25 @@ update itself at launch.
 <!-- Replace this section before each release. Keep it short and concrete:
      what changed, and what a user would notice. -->
 
-A small update to 0.17.1, for Linux.
+A bug-fix update.
 
-- **The Linux AppImage is back.** 0.17.1 came without one: GitHub's Linux
-  build stopped at one of the new tests for dragging. The fault was in the
-  test, not in the app, and on Windows nothing changes.
+- **Toys with two motors no longer run behind.** On a busy Bluetooth link, a
+  toy like the Lovense Gemini could keep buzzing up to a minute after a long
+  touch had ended: OGP sent more commands than the link could carry, and
+  Windows queued the rest. Each toy now gets only what its link can take. A
+  stop is never held back, and a touch still starts at once. Very small
+  changes in strength are smoothed out a little.
+- **Looking for toys waits while one buzzes.** The search OGP does by itself
+  takes Bluetooth time too, so it now waits for a pause (five minutes at
+  most). *Scan now* still looks right away, and a toy that dropped out is
+  still searched for.
+- **Session recordings can have a size limit.** Settings → Sessions → *Keep
+  at most*: the oldest recordings are deleted once the folder reaches it. It
+  is off by default. Recordings are also far smaller now, since a motor that
+  doesn't change is no longer written down.
 
-**The two fixes for dragging from 0.17.1** come with it:
-
-- **A drag no longer sticks to the pointer (Windows).** When the mouse
-  button came up in the very moment a drag started, as in a quick flick on
-  a card, the card stayed on the pointer and the next click dropped it
-  instead of clicking. On My Avatar Remote that click could remove a
-  control. Such a drag now ends by itself. This covers every drag in the
-  app: My Avatar Remote, the Friends list and the Shockers page.
-- **Moving a category up works where you let go.** On My Avatar Remote, a
-  category dragged up onto another and let go on its preview stayed where
-  it was. It now lands where the preview shows.
+**From 0.17.1 and 0.17.2:** two fixes for dragging, and the Linux AppImage is
+back: [the 0.17.2 notes](https://github.com/Blise518B/OscGoesPurrr/releases/tag/v0.17.2).
 
 **Coming from 0.16?** 0.17.0 brought the DG-Lab Coyote 3.0 as a beta (test
 carefully) and the change to the GNU AGPL v3:

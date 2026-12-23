@@ -31,7 +31,8 @@ from typing import Any, Dict, List, Tuple
 import antistuck
 import debug_log
 from constants import (
-    AUTO_REFRESH_RATE_S, TOY_SCAN_SECONDS, TOY_SEARCH_RATE_RANGE, TOY_SEARCH_RATE_S,
+    AUTO_REFRESH_RATE_S, TOY_SCAN_MAX_GAP_S, TOY_SCAN_QUIET_S, TOY_SCAN_SECONDS,
+    TOY_SEARCH_RATE_RANGE, TOY_SEARCH_RATE_S,
 )
 from intiface_external import normalize_address
 
@@ -580,10 +581,40 @@ class IntifaceFacade:
             return max(1.0, self.get_toy_scan_interval() - TOY_SCAN_SECONDS)
         return AUTO_REFRESH_RATE_S
 
+    def _toy_scan_waits(self, rested: float) -> bool:
+        """True while a due background scan should wait for the toys to
+        pause: a scan takes radio time from the toys' own links, and a link
+        that falls behind queues the levels unseen (constants.
+        TOY_SCAN_QUIET_S). Never while no toy is connected, never while a
+        toy that was here this launch is missing (the scan is how it comes
+        back), never past TOY_SCAN_MAX_GAP_S since the last scan."""
+        if self._no_toys() or rested >= TOY_SCAN_MAX_GAP_S:
+            return False
+        if self._note_toys_seen():
+            return False
+        ask = getattr(self.haptic_engine, "seconds_since_toys_buzzed", None)
+        try:
+            age = ask() if callable(ask) else None
+        except Exception:
+            return False
+        return age is not None and age < TOY_SCAN_QUIET_S
+
+    def _note_toys_seen(self) -> set:
+        """Remember every toy connected this launch; returns the ones that
+        were and aren't now (the scan loop calls it every second)."""
+        try:
+            here = set(self.haptic_engine.list_connected_device_names())
+        except Exception:
+            return set()
+        seen = getattr(self, "_toys_seen", set()) | here
+        self._toys_seen = seen
+        return seen - here
+
     def get_toy_scan_status(self) -> Dict[str, Any]:
         """For the Toys page's "Next scan in 4 s": whether the toy server is up,
-        whether the app looks by itself, a scan running, and when the next
-        one starts (seconds, None while nothing is scheduled)."""
+        whether the app looks by itself, a scan running, when the next
+        one starts (seconds, None while nothing is scheduled) and whether
+        a due scan waits for the toys to pause."""
         eng = getattr(self, "haptic_engine", None)
         up = bool(eng is not None and getattr(eng, "is_connected", False))
         auto = bool(getattr(self, "auto_refresh_enabled", False))
@@ -591,7 +622,8 @@ class IntifaceFacade:
         next_in = (max(0, round(at - time.monotonic()))
                    if up and auto and at is not None else None)
         return {"up": up, "auto": auto, "scanning": bool(getattr(self, "_toy_scanning", False)),
-                "next_in": next_in}
+                "next_in": next_in,
+                "waiting": bool(up and auto and getattr(self, "_toy_scan_waiting", False))}
 
     async def _async_auto_refresh_loop(self):
         """Background task for periodic device scanning.
@@ -604,12 +636,19 @@ class IntifaceFacade:
         while self.auto_refresh_enabled and self.haptic_engine.is_connected:
             await asyncio.sleep(1.0)
             rested += 1.0
+            self._note_toys_seen()
             pause = self._toy_scan_pause()
             now = getattr(self, "_toy_scan_now", False)       # Scan now
             soon = getattr(self, "_toy_scan_soon", False) and self._no_toys()
             if rested < pause and not now and not soon:
                 self._toy_scan_next_at = time.monotonic() + (pause - rested)
+                self._toy_scan_waiting = False
                 continue
+            if not now and not soon and self._toy_scan_waits(rested):
+                self._toy_scan_next_at = None      # due: scans once the toys pause
+                self._toy_scan_waiting = True
+                continue
+            self._toy_scan_waiting = False
             self._toy_scan_now = self._toy_scan_soon = False
             rested = 0.0
             self._toy_scan_next_at = None

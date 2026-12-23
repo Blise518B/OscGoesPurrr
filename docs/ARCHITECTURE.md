@@ -1442,6 +1442,30 @@ an ack adds latency. Keep each stage tight.
   linear delta gate, duration sizing) live in the pure
   `send_gate.FeatureSendGate` so the invariants are unit-testable without
   a connection.
+
+  **What one Bluetooth link carries -- the one deliberate hold (2026-12-07).**
+  Fast is no use if the toy can't keep up. Windows accepts a Bluetooth write
+  in a millisecond however far behind the link is and queues the rest
+  unseen, and the toy server answers OK as it enqueues, so a link that
+  carries less than OGP sends builds a backlog nothing upstream can see:
+  a Lovense Gemini in use carried ~11 writes/s while OGP asked for ~20
+  (two motors, a write each), and a 70 s touch left it a minute behind. So
+  a toy's motors (`PACED_KINDS`, with a step count) go through
+  `FeatureSendGate.try_paced`: a level on the step already sent is no write;
+  they share one budget of `TOY_WRITES_PER_S` (10) per toy -- one motor
+  alone gets all of it, two that both change take turns, a jump goes before
+  a wobble; and a change of at most `TOY_WOBBLE_BAND` (one step of 20) from
+  a nonzero step waits until it has held `TOY_WOBBLE_HOLD_MS` (200 ms). **A
+  stop is never held back, and a start from rest only by the budget**, so
+  edge latency stays as above. On a recording: 20 → ~9 writes/s, about 2
+  steps of 20 from the wanted level on average instead of 1. For the same
+  reason the background toy scan (2 s of radio every 30 s while a toy is
+  connected) waits while a connected toy buzzes or did within
+  `TOY_SCAN_QUIET_S` -- not while a toy that was connected this launch is
+  missing (the scan is how it comes back), never past `TOY_SCAN_MAX_GAP_S`,
+  and Scan now always scans (`IntifaceFacade._toy_scan_waits`).
+  `tools/lovense_probe.py` measures a Lovense toy's real rate over its own
+  link (OGP closed).
 * **Linear / strokers** — same engine loop; fire-and-forget, with an
   in-flight guard keeping position commands strictly in order. Sends are
   capped at `LINEAR_MAX_SEND_HZ` (20 Hz) — lower than the vibrate cap
