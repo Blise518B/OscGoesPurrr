@@ -1,0 +1,99 @@
+# A Windows exe to try a branch with before it is released.
+#
+# Pushing a claude/** branch (or Actions -> Windows test build -> Run
+# workflow, for any other) builds it the way tools\build_OGP.bat does and
+# keeps the exe as the run's artifact for 30 days. It publishes nothing:
+# releases still come from tools\release.bat alone. The version it shows
+# carries the branch's name, so it is never mistaken for a release.
+#
+# The built-in toy server isn't in the repo: it is taken out of the latest
+# release's exe, the same unmodified build THIRD_PARTY_NOTICES.md names.
+name: Windows test build
+
+on:
+  push:
+    branches: ["claude/**"]
+  workflow_dispatch:
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  PYTHONUTF8: "1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0        # the version counts commits
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements*.txt
+            constraints.txt
+
+      - name: Python packages
+        run: |
+          python -m pip install -r requirements.txt -r requirements-dev.txt -c constraints.txt
+          python -m pip install pyinstaller -c constraints.txt
+
+      - name: Suits tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q (Get-ChildItem tests\test_suit*.py, tests\test_body_map.py).FullName
+
+      - name: Toy server from the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo $env:GITHUB_REPOSITORY --pattern OscGoesPurrr-Windows.exe --dir $env:RUNNER_TEMP
+          @'
+          import sys
+          from PyInstaller.archive.readers import CArchiveReader
+          name = "intiface-engine\\intiface-engine.exe"
+          with open(sys.argv[2], "wb") as out:
+              out.write(CArchiveReader(sys.argv[1]).extract(name))
+          '@ | Set-Content "$env:RUNNER_TEMP\engine.py"
+          python "$env:RUNNER_TEMP\engine.py" "$env:RUNNER_TEMP\OscGoesPurrr-Windows.exe" src\intiface-engine\intiface-engine.exe
+          if ($LASTEXITCODE) { exit 1 }
+          src\intiface-engine\intiface-engine.exe --version
+
+      # build_OGP.bat ends in a `pause`, which an empty stdin answers. It
+      # uses a venv that is there already: this one, so the Python is ours.
+      - name: Build
+        run: |
+          python -m venv venv
+          cmd /c "tools\build_OGP.bat < nul"
+          $exe = Get-ChildItem dist\OscGoesPurrr_*.exe | Select-Object -First 1
+          if (-not $exe) { throw "no exe was built" }
+          Move-Item $exe.FullName dist\OscGoesPurrr-Test.exe
+
+      - name: Does it start?
+        run: |
+          $app = Start-Process dist\OscGoesPurrr-Test.exe -PassThru
+          Start-Sleep -Seconds 45
+          $app.Refresh()
+          if ($app.HasExited) { throw "it ended by itself, exit code $($app.ExitCode)" }
+          Get-Process OscGoesPurrr-Test | Format-Table Id, MainWindowTitle, WorkingSet64
+          if (-not (Get-Process OscGoesPurrr-Test | Where-Object MainWindowTitle)) { throw "no window came up" }
+          Stop-Process -Name OscGoesPurrr-Test -Force
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: OscGoesPurrr-Test
+          path: dist/OscGoesPurrr-Test.exe
+          retention-days: 30
