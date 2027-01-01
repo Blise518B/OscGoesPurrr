@@ -258,8 +258,8 @@ class ParamsMixin:
         self._params_name.setObjectName("paramAvatarName")
         self._params_name.setPlaceholderText("Avatar name")
         self._params_name.setMaximumWidth(360)
-        self._params_name.editingFinished.connect(
-            lambda: self.controller.params_edit("rename_avatar", self._params_name.text()))
+        self._params_name_for: Optional[str] = None     # the avatar it names
+        self._params_name.editingFinished.connect(self._params_name_done)
         self._explain(self._params_name, "Avatar name",
                       "Name this avatar and it is kept in the ▾ list: its board can "
                       "then be edited while you wear something else.")
@@ -529,10 +529,33 @@ class ParamsMixin:
         page = getattr(self, "views", {}).get(VIEW_NAME)
         return stack is None or page is None or stack.currentWidget() is page
 
+    def _params_name_done(self) -> None:
+        self._params_name.setModified(False)
+        self.controller.params_edit("rename_avatar", self._params_name.text(),
+                                    self._params_name_for)
+
+    def _params_show_name(self, avatar_id: Optional[str], name: str) -> None:
+        """The open avatar's name in its field, left alone while you type.
+        VRChat can change the avatar mid-word: what was typed is saved to the
+        avatar it was typed for, and the field lets go of the keyboard, so the
+        rest of the word doesn't end up in the new one's name."""
+        field, typed_for = self._params_name, self._params_name_for
+        if avatar_id == typed_for:
+            if not field.hasFocus() and field.text() != name:
+                field.setText(name)
+            return
+        typed = field.text().strip() if field.isModified() else ""
+        self._params_name_for = avatar_id
+        was = field.blockSignals(True)      # leaving it here isn't an edit of the new one
+        field.clearFocus()
+        field.setText(name)
+        field.blockSignals(was)
+        if typed and typed_for:
+            self.controller.params_edit("rename_avatar", typed, typed_for)
+
     def _params_refresh_header(self) -> None:
         st = self.controller.get_params_status()
-        if not self._params_name.hasFocus() and self._params_name.text() != st["avatar_name"]:
-            self._params_name.setText(st["avatar_name"])
+        self._params_show_name(st["avatar_id"], st["avatar_name"])
         has = st["avatar_id"] is not None
         self._params_live.setVisible(has)
         if has:

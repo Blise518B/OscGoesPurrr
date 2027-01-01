@@ -1861,7 +1861,9 @@ recalculate.
   Because a step goes back through the control it was made with, a card
   that shows several things in turn never points one control at another of
   them: each thing gets new controls, their callbacks bound to its id
-  (`ui/views/suits_cards._refill`).
+  (`ui/views/suits_cards._refill`). A text field isn't moved by a step, so
+  one may stay, but it saves to the thing it was typed for
+  (`ui/views/params._params_show_name`).
 * `utilities.py` — small helpers (`value_to_hex_color`,
   `toggle_windows_console`, `create_default_icon`).
 * `update_checker.py` — sealed one-shot GitHub release check

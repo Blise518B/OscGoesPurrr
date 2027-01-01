@@ -561,12 +561,21 @@ class BoardBook:
         self.board = active_preset(self.profile)
         return True
 
-    def rename_avatar(self, name: str) -> bool:
-        new = " ".join(str(name).split())[:AVATAR_NAME_MAX] or short_avatar_name(self.avatar_id)
-        if new in (self.profile.get("name"), self.avatar_name) or not self.avatar_id:
+    def rename_avatar(self, name: str, avatar_id: Optional[str] = None) -> bool:
+        """Name an avatar: the open one, or `avatar_id` (the page's field
+        saves to the one it was typed for, whichever is open by then)."""
+        if avatar_id in (None, self.avatar_id):
+            profile = self.profile
+        elif avatar_id == self.live_avatar_id:
+            profile = self.live_profile()
+        else:
+            profile = self._load(avatar_id)
+        aid = profile["avatar_id"]
+        new = " ".join(str(name).split())[:AVATAR_NAME_MAX] or short_avatar_name(aid)
+        if not aid or new in (profile.get("name"), display_name(profile)):
             return False         # leaving the field unedited must not rebuild the page
-        self.profile["name"] = new
-        self._save()             # naming an avatar is what keeps it in the menu
+        profile["name"] = new
+        self.store.save(profile)     # naming an avatar is what keeps it in the menu
         return True
 
     def avatar_changed(self, avatar_id: str) -> bool:

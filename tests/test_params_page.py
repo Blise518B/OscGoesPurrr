@@ -10,6 +10,7 @@ import sys
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton, QWidget
 
 import param_board as pb
@@ -185,6 +186,66 @@ def test_leaving_a_name_unedited_doesnt_rebuild(qapp, monkeypatch):
     ui._params_name.editingFinished.emit()
     pump(qapp)
     assert rebuilds == []
+    root.hide()
+
+
+OTHER = "avtr_0a1b2c3d-0000-4000-8000-000000000002"
+
+
+def _names(host):
+    return {a["avatar_id"]: a["name"] for a in host.params_avatars()}
+
+
+def _typing(qapp, ui, root, text):
+    """`text` typed over the avatar's name, the field not left yet."""
+    root.activateWindow()
+    pump(qapp)
+    ui._params_name.setFocus()
+    ui._params_name.selectAll()
+    QTest.keyClicks(ui._params_name, text)
+    assert ui._params_name.text() == text
+
+
+@pytest.mark.parametrize("by", ["VRChat", "the saved list"])
+def test_a_name_being_typed_stays_with_its_avatar(qapp, by):
+    """Put another avatar on in VR with a name half typed on the desktop: the
+    name is the old avatar's, and nothing typed after it reaches the new one."""
+    host, ui, root = page(qapp)
+    _typing(qapp, ui, root, "My fo")
+    if by == "VRChat":
+        host._params_avatar_changed(OTHER)
+    else:
+        host.params_open_avatar(OTHER)
+    pump(qapp)
+    second = pb.short_avatar_name(OTHER)
+    assert ui._params_name.text() == second and not ui._params_name.hasFocus()
+    ui._params_name.editingFinished.emit()           # leaving it now names nothing
+    assert _names(host) == {AVATAR: "My fo", OTHER: second}
+    assert host._params_book.avatar_name == second
+    _typing(qapp, ui, root, "Moth")                  # the new one's own name still saves
+    ui._params_name.clearFocus()
+    ui._params_name.editingFinished.emit()
+    assert _names(host) == {AVATAR: "My fo", OTHER: "Moth"}
+    host.params_open_avatar(AVATAR)
+    pump(qapp)
+    assert ui._params_name.text() == "My fo"
+    root.hide()
+
+
+def test_a_name_field_only_looked_at_or_emptied_renames_nobody(qapp):
+    host, ui, root = page(qapp)
+    host.params_edit("rename_avatar", "Fox")
+    pump(qapp)
+    ui._params_name.setFocus()                       # the cursor in it, nothing typed
+    host._params_avatar_changed(OTHER)
+    second = pb.short_avatar_name(OTHER)
+    assert ui._params_name.text() == second
+    host._params_avatar_changed(AVATAR)
+    _typing(qapp, ui, root, "x")
+    QTest.keyClick(ui._params_name, Qt.Key_Backspace)        # emptied: no name yet
+    host._params_avatar_changed(OTHER)
+    pump(qapp)
+    assert _names(host) == {AVATAR: "Fox", OTHER: second}
     root.hide()
 
 

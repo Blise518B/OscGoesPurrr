@@ -298,6 +298,13 @@ def test_an_avatar_you_never_named_wears_vrchats_name():
     assert book.rename_avatar("Mine") is True and book.avatar_name == "Mine"
     # clearing your name falls back to VRChat's again
     assert book.rename_avatar("") is True and book.avatar_name == "Moth Girl"
+    # one that isn't open any more can still be named; the open one keeps its own
+    book.avatar_changed("avtr_0a1b2c3d-other")
+    mine = book.avatar_name
+    assert book.rename_avatar("Late", AVATAR) is True
+    assert pb.display_name(store.load(AVATAR)) == "Late" and book.avatar_name == mine
+    assert book.rename_avatar("Late", AVATAR) is False
+    assert book.rename_avatar("", AVATAR) is True
     # kept with the avatar, for while VRChat is closed
     again = ParamBoardsSettingsManager()
     assert pb.display_name(again.load(AVATAR)) == "Moth Girl"
