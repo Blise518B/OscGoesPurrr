@@ -8,17 +8,20 @@ and muscle with its setting, and the contact check's row of pills.
 A value is a slider with the number written out (pishock_cards.ValueSlider),
 never a spin box. Cards only draw and call back with primitive values;
 suits.py wires them to the controller.
+
+One card shows many parts (muscles, trackers) in turn, but a value control
+belongs to one of them for good: picking another makes new ones (_refill).
 """
 
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QFrame, QLabel, QLineEdit, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QFrame, QLabel, QLineEdit, QPushButton, QWidget
 
 import body_map
 from ui import theme as _theme
-from ui.layout_helpers import FlowLayout, hbox, vbox
+from ui.layout_helpers import FlowLayout, clear_layout, hbox, vbox
 from ui.theme import BHAPTICS_HUE, OWO_HUE, TRACKERS_HUE
 from ui.views.pishock_cards import ValueSlider, mini_button, state_pill
 from ui.widgets import ToggleSwitch
@@ -82,6 +85,28 @@ def _hint() -> QLabel:
     return hint
 
 
+def _refill(box, *controls: QWidget) -> None:
+    """New value controls in `box`, in place of those of the thing shown
+    until now. Each thing gets its own, its callbacks bound to it: a slider
+    saves a moment after it moved and Ctrl+Z moves the control a step was
+    made with, so one shared by all would write to whatever is open by then."""
+    old = [box.itemAt(i).widget() for i in range(box.count())]
+    last = old[0].previousInFocusChain() if old else None
+    while last is not None and last.focusPolicy() == Qt.NoFocus:
+        last = last.previousInFocusChain()
+    held = QApplication.focusWidget()
+    if held is not None and any(w.isAncestorOf(held) for w in old):
+        held.clearFocus()               # a name being typed is saved; or Feel it gets it
+    clear_layout(box)
+    for w in controls:
+        box.addWidget(w)
+        w.show()                        # now: the page reads the card's height next
+        stop = w.slider if isinstance(w, ValueSlider) else w
+        if last is not None and stop.focusPolicy() != Qt.NoFocus:
+            QWidget.setTabOrder(last, stop)     # where the old ones were
+            last = stop
+
+
 class PartCard(QFrame):
     """The bHaptics part picked on the body: on or off, how strong a full
     touch gets there, and a buzz on all its motors."""
@@ -90,6 +115,7 @@ class PartCard(QFrame):
                  on_strength: Callable[[str, int], None], on_test: Callable[[str], None]):
         super().__init__()
         self.part = "VestFront"
+        self._on_enabled, self._on_strength = on_enabled, on_strength
         self._filling = False
         self.frame, lay = _card(BHAPTICS_HUE)
         outer = vbox(0, 0)
@@ -97,24 +123,30 @@ class PartCard(QFrame):
         self.setLayout(outer)
         self.title = _head(lay, "bHaptics", BHAPTICS_HUE)
         self.check = _check(lay)
-        self.on = ToggleSwitch("On")
-        self.on.toggled.connect(
-            lambda v: None if self._filling else on_enabled(self.part, bool(v)))
-        lay.addWidget(self.on)
-        self.strength = ValueSlider(
-            "Strength", 0, 100, 100, 5, _pct, hue=BHAPTICS_HUE,
-            on_change=lambda v: on_strength(self.part, int(v)),
-            tip="How strong this part gets at a full touch, before the sidebar's strength.")
-        lay.addWidget(self.strength)
+        self._values = vbox(0, 6)
+        lay.addLayout(self._values)
+        self._new_values(self.part)
         self.test = mini_button("Feel it", "A gentle buzz on every motor of this part.")
         self.test.clicked.connect(lambda _=False: on_test(self.part))
         lay.addWidget(self.test, 0, Qt.AlignLeft)
         self.hint = _hint()
         lay.addWidget(self.hint)
 
+    def _new_values(self, part: str) -> None:
+        """`part`'s own switch and slider (_refill)."""
+        self.on = ToggleSwitch("On")
+        self.on.toggled.connect(
+            lambda v: None if self._filling else self._on_enabled(part, bool(v)))
+        self.strength = ValueSlider(
+            "Strength", 0, 100, 100, 5, _pct, hue=BHAPTICS_HUE,
+            on_change=lambda v: self._on_strength(part, int(v)),
+            tip="How strong this part gets at a full touch, before the sidebar's strength.")
+        _refill(self._values, self.on, self.strength)
+
     def show_part(self, part: str, cfg: Dict[str, Any]) -> None:
         if part != self.part:
             self.strength.flush()            # a drag still saving belongs to the old part
+            self._new_values(part)
         self.part = part
         on = bool(cfg.get("enabled", True))
         self._filling = True
@@ -152,6 +184,7 @@ class MuscleCard(QFrame):
                  on_top: Callable[[str, int], None], on_test: Callable[[str], None]):
         super().__init__()
         self.muscle: Optional[str] = "Pectoral_R"
+        self._on_enabled, self._on_top = on_enabled, on_top
         self._filling = False
         self.frame, lay = _card(OWO_HUE)
         outer = vbox(0, 0)
@@ -162,16 +195,9 @@ class MuscleCard(QFrame):
         self.controls = QWidget()
         cl = vbox(0, 6)
         self.controls.setLayout(cl)
-        self.on = ToggleSwitch("On")
-        self.on.toggled.connect(
-            lambda v: None if self._filling or self.muscle is None
-            else on_enabled(self.muscle, bool(v)))
-        cl.addWidget(self.on)
-        self.top = ValueSlider(
-            "Top", 0, 100, 100, 5, _pct, hue=OWO_HUE,
-            on_change=lambda v: None if self.muscle is None else on_top(self.muscle, int(v)),
-            tip="A full touch on this muscle goes this high -- still under the ceiling.")
-        cl.addWidget(self.top)
+        self._values = vbox(0, 6)
+        cl.addLayout(self._values)
+        self._new_values(self.muscle)
         self.ceiling = _hint()
         cl.addWidget(self.ceiling)
         row = hbox(0, 8)
@@ -189,11 +215,24 @@ class MuscleCard(QFrame):
         self.hint = _hint()
         lay.addWidget(self.hint)
 
+    def _new_values(self, muscle: str) -> None:
+        """`muscle`'s own switch and slider (_refill)."""
+        self.on = ToggleSwitch("On")
+        self.on.toggled.connect(
+            lambda v: None if self._filling else self._on_enabled(muscle, bool(v)))
+        self.top = ValueSlider(
+            "Top", 0, 100, 100, 5, _pct, hue=OWO_HUE,
+            on_change=lambda v: self._on_top(muscle, int(v)),
+            tip="A full touch on this muscle goes this high -- still under the ceiling.")
+        _refill(self._values, self.on, self.top)
+
     def show_muscle(self, muscle: Optional[str], cfg: Dict[str, Any], ceiling: int,
                     follows_bhaptics: bool, dots_shown: bool = True) -> None:
         if muscle != self.muscle:
             self.top.flush()
             self.live.setText("")
+            if muscle is not None:
+                self._new_values(muscle)
         self.muscle = muscle
         self.controls.setVisible(muscle is not None)
         if muscle is None:
@@ -264,6 +303,8 @@ class TrackerCard(QFrame):
                  on_reset: Optional[Callable[[str], None]] = None):
         super().__init__()
         self.tracker: Optional[str] = None
+        self._on_enabled, self._on_strength = on_enabled, on_strength
+        self._on_top, self._on_params = on_top, on_params
         self._serials: List[str] = []
         self._filling = False
         self.frame, lay = _card(TRACKERS_HUE)
@@ -287,41 +328,44 @@ class TrackerCard(QFrame):
         moves.addWidget(self.reset)
         moves.addStretch(1)
         lay.addLayout(moves)
-        self.on = ToggleSwitch("On")
-        self.on.toggled.connect(
-            lambda v: None if self._filling or self.tracker is None
-            else on_enabled(self.tracker, bool(v)))
-        lay.addWidget(self.on)
-        self.strength = ValueSlider(
-            "Strength", 0, 100, 100, 5, _pct, hue=TRACKERS_HUE,
-            on_change=lambda v: None if self.tracker is None else on_strength(self.tracker, int(v)),
-            tip="How strong this tracker buzzes at a full touch, before the sidebar's strength.")
-        lay.addWidget(self.strength)
-        self.top = ValueSlider(
-            "Top", 0, 100, 80, 5, _pct, hue=TRACKERS_HUE,
-            on_change=lambda v: None if self.tracker is None or on_top is None
-            else on_top(self.tracker, int(v)),
-            tip="The most its motor ever gets, whatever asks. A plain motor on a Vive "
-                "Tracker's pins: Haptic Pancake's guide says stay at 80 % or under, so "
-                "the pin isn't overloaded.")
-        lay.addWidget(self.top)
-        lay.addWidget(QLabel("Follows these avatar parameters"))
-        self.params = QLineEdit()
-        self.params.setPlaceholderText("Avatar parameters, comma-separated")
-        self.params.setToolTip(
-            "<b>Follows</b><br>The avatar parameters (contact receivers, Proximity) that make "
-            "this tracker buzz -- the strongest wins. Haptic Pancake's names by default, "
-            "so an avatar set up for it works as it is.")
-        self.params.editingFinished.connect(
-            lambda: None if self._filling or self.tracker is None or on_params is None
-            else on_params(self.tracker, self.params.text()))
-        lay.addWidget(self.params)
+        self._values = vbox(0, 6)
+        lay.addLayout(self._values)
+        self._new_values(None)
         self.test = mini_button("Feel it", "A short buzz on this tracker.")
         self.test.clicked.connect(
             lambda _=False: None if self.tracker is None else on_test(self.tracker))
         lay.addWidget(self.test, 0, Qt.AlignLeft)
         self.hint = _hint()
         lay.addWidget(self.hint)
+
+    def _new_values(self, key: Optional[str]) -> None:
+        """`key`'s own switch, sliders and parameter field (_refill); None
+        until a tracker is picked."""
+        def send(call, value) -> None:
+            if key is not None and call is not None and not self._filling:
+                call(key, value)
+
+        self.on = ToggleSwitch("On")
+        self.on.toggled.connect(lambda v: send(self._on_enabled, bool(v)))
+        self.strength = ValueSlider(
+            "Strength", 0, 100, 100, 5, _pct, hue=TRACKERS_HUE,
+            on_change=lambda v: send(self._on_strength, int(v)),
+            tip="How strong this tracker buzzes at a full touch, before the sidebar's strength.")
+        self.top = ValueSlider(
+            "Top", 0, 100, 80, 5, _pct, hue=TRACKERS_HUE,
+            on_change=lambda v: send(self._on_top, int(v)),
+            tip="The most its motor ever gets, whatever asks. A plain motor on a Vive "
+                "Tracker's pins: Haptic Pancake's guide says stay at 80 % or under, so "
+                "the pin isn't overloaded.")
+        self.params = params = QLineEdit()
+        params.setPlaceholderText("Avatar parameters, comma-separated")
+        params.setToolTip(
+            "<b>Follows</b><br>The avatar parameters (contact receivers, Proximity) that make "
+            "this tracker buzz -- the strongest wins. Haptic Pancake's names by default, "
+            "so an avatar set up for it works as it is.")
+        params.editingFinished.connect(lambda: send(self._on_params, params.text()))
+        _refill(self._values, self.on, self.strength, self.top,
+                QLabel("Follows these avatar parameters"), params)
 
     def show_tracker(self, key: str, name: str, cfg: Dict[str, Any]) -> None:
         """`cfg`: enabled, intensity, max, params, the trackers there (as
@@ -330,6 +374,7 @@ class TrackerCard(QFrame):
         if key != self.tracker:
             self.strength.flush()
             self.top.flush()
+            self._new_values(key)
         self.tracker = key
         on = bool(cfg.get("enabled", True))
         here = list(cfg.get("trackers") or [])

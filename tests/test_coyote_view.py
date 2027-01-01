@@ -24,6 +24,7 @@ from ui import page_steps
 from ui.views.coyote import (CoyoteMixin, found_text, link_text, live_text, signal_text,
                              slot_text)
 from ui.views.device_frame import DeviceFrameMixin
+from ui.views.pishock_cards import ValueSlider
 
 ADDR = "AA:00:00:00:00:01"
 
@@ -508,6 +509,28 @@ def test_set_up_shows_one_channel_at_a_time(qapp):
         assert not a.isHidden() and b.isHidden()
     finally:
         h.window.hide()
+
+
+def test_a_channels_controls_stay_its_own_with_the_other_shown(qapp):
+    """Ctrl+Z moves the control a step was made with. With B shown by then
+    (A | B), A's control still writes to A."""
+    c = FakeController()
+    for channel in limits.CHANNELS:
+        c.status["slots"][0]["channels"][channel].update(enabled=True, sources=[_src("p1")])
+    h = _Host(c)
+    w = h._coyote_ch[(0, "A")]
+    sliders = {k: v for k, v in w.items() if isinstance(v, ValueSlider)}
+    of_source = {k: v for k, v in w["src"]["p1"].items() if isinstance(v, ValueSlider)}
+    assert {"limit", "hz", "rise_s"} <= set(sliders) and {"threshold", "gain"} <= set(of_source)
+    h._coyote_slot[0]["seg"].button(1).click()
+    assert h._coyote_slot[0]["shown"] == "B"
+    c.calls.clear()
+    for v in (*sliders.values(), *of_source.values()):
+        v.slider.setValue(v.slider.value() + (1 if v.slider.value() < v.slider.maximum() else -1))
+        v.flush()
+    assert len(c.calls) == len(sliders) + len(of_source)
+    assert {call[1:3] for call in c.calls} == {(0, "A")}
+    assert all(h._coyote_ch[(0, "A")][k] is v for k, v in sliders.items())
 
 
 def test_advanced_is_folded_until_asked(qapp):

@@ -3,19 +3,25 @@ shows only the suits that are switched on and the bHaptics parts you
 have, says what's connected, puts every dot, patch and tracker on her,
 hands a pressed dot to the controller and opens its part's and muscle's
 cards with a line to each, checks the avatar's contacts, saves a slider to
-the part it was moved for, and keeps the EMS ceiling away from the scroll
-wheel."""
+the part it was moved for -- Ctrl+Z with another part open too -- and keeps
+the EMS ceiling away from the scroll wheel."""
 
 import sys
 
 import pytest
 
-from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QImage, QMouseEvent, QWheelEvent
-from PySide6.QtWidgets import QApplication, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import (
+    QApplication, QMainWindow, QPushButton, QStatusBar, QVBoxLayout, QWidget,
+)
 
 import body_map
-from settings.suits import _clean_bhaptics, _clean_owo
+import settings_history as sh
+from controllers.history_facade import HistoryFacade
+from settings.suits import SuitsSettingsManager, _clean_bhaptics, _clean_owo
+from ui import history_keys as hk
 from ui.views import body_view
 from ui.views.device_frame import DeviceFrameMixin
 from ui.views.pishock import PiShockMixin
@@ -436,6 +442,215 @@ def test_trackers_say_when_steamvr_isnt_running(qapp):
     assert h._suits_trk_note.text().startswith("Start SteamVR")
     assert h._suits_tracker_chips.isHidden()
     h.window.hide()
+
+
+# ---- one card, many parts: each has its own controls -----------------------------
+
+def _trackers(*spots):
+    return {"feature": True, "available": True, "alive": True, "devices": [],
+            "spots": {k: {"enabled": True, "intensity": 100, "max": 80,
+                          "params": [f"Haptic_{k}"], "trackers": []} for k in spots}}
+
+
+# chip row, card, its sliders with the setting each saves, the controller's
+# setter, and two things to pick
+CARDS = {
+    "part": ("_suits_part_chips", "_suits_part_card", {"strength": "intensity"},
+             "set_bhaptics_device", "VestFront", "VestBack"),
+    "muscle": ("_suits_muscle_chips", "_suits_muscle_card", {"top": "max"},
+               "set_owo_muscle", "Pectoral_L", "Arm_L"),
+    "tracker": ("_suits_tracker_chips", "_suits_tracker_card",
+                {"strength": "intensity", "top": "max"}, "set_tracker", "hips", "chest"),
+}
+
+
+@pytest.mark.parametrize("kind", list(CARDS))
+def test_an_old_control_still_writes_to_its_own_part(qapp, kind):
+    """Ctrl+Z moves the control a step was made with. With another part (or
+    muscle, or tracker) open by then, that must not change the other one."""
+    chips, card, sliders, setter, a, b = CARDS[kind]
+    c = FakeController()
+    c.trackers = _trackers("hips", "chest")
+    h = _Host(c)
+    row, card = getattr(h, chips).chips, getattr(h, card)
+    row[a].click()
+    old = {name: getattr(card, name) for name in ("on", *sliders)}
+    row[a].click()                                   # the same one: the same controls
+    assert all(getattr(card, name) is w for name, w in old.items())
+    row[b].click()
+    shown = {name: getattr(card, name) for name in old}
+    assert all(shown[name] is not w for name, w in old.items())
+    c.calls.clear()
+    old["on"].setChecked(False)
+    for name in sliders:
+        old[name].slider.setValue(4)
+        old[name].flush()
+    assert c.calls == [(setter, (a,), {"enabled": False})] + [
+        (setter, (a,), {key: 20}) for key in sliders.values()]
+    assert shown["on"].isChecked()                   # nor does b's card show it
+    assert all(shown[name].value() != 20 for name in sliders)
+    c.calls.clear()
+    shown["on"].setChecked(False)                    # b's own reach b
+    assert c.calls == [(setter, (b,), {"enabled": False})]
+
+
+def test_a_parameter_name_still_being_typed_goes_to_its_own_tracker(qapp):
+    """A click on her leaves the focus where it is, so nothing has said the
+    typing is done when another tracker's card opens."""
+    c = FakeController()
+    c.trackers = _trackers("hips", "chest")
+    h = _laid_out(_Host(c))
+    body, card = h._suits_body, h._suits_tracker_card
+    h.window.activateWindow()
+    _press(body, body.tracker_center("hips"))
+    card.params.setFocus()
+    card.params.selectAll()
+    QTest.keyClicks(card.params, "HipsOnly")
+    _press(body, body.tracker_center("chest"))
+    sent = [(a, k) for name, a, k in c.calls if name == "set_tracker"]
+    assert sent and all(x == (("hips",), {"params": "HipsOnly"}) for x in sent)
+    assert card.params.text() == "Haptic_chest"
+    c.calls.clear()
+    _press(body, body.tracker_center("hips"))        # nothing typed: nothing saved
+    assert not c.calls
+    h.window.hide()
+
+
+@pytest.mark.parametrize("kind", list(CARDS))
+def test_new_controls_sit_where_the_old_ones_did(qapp, kind):
+    """The card is as tall at once (the column is lined up by it), Tab goes
+    through it in the same order, and the keyboard isn't left on Feel it."""
+    chips, card, sliders, _setter, a, b = CARDS[kind]
+    c = FakeController()
+    c.trackers = _trackers("hips", "chest")
+    h = _laid_out(_Host(c))
+    h.window.activateWindow()
+    row, card = getattr(h, chips).chips, getattr(h, card)
+
+    def stops():
+        return [card.on, *(getattr(card, name).slider for name in sliders),
+                *([card.params] if kind == "tracker" else []), card.test]
+
+    row[a].click()
+    qapp.processEvents()
+    for pick in (b, a):
+        getattr(card, next(iter(sliders))).slider.setFocus()
+        row[pick].click()
+        assert not card.test.hasFocus()
+        tall = card.sizeHint().height()
+        qapp.processEvents()
+        assert card.sizeHint().height() == tall
+        order, w = [], card.on
+        while w is not card.test:
+            order.append(w)
+            w = w.nextInFocusChain()
+            while w.focusPolicy() == Qt.NoFocus:
+                w = w.nextInFocusChain()
+        assert [*order, card.test] == stops()
+    h.window.hide()
+
+
+class _StoreController(FakeController, HistoryFacade):
+    """The real suits store behind the page, and the app's undo history."""
+
+    def __init__(self, history):
+        super().__init__()
+        self.settings_history = history
+        self.store = SuitsSettingsManager()
+        self.store.set_bhaptics_option("have", ["vest"])
+
+    def get_suits_status(self):
+        self.bs, self.os = self.store.bhaptics(), self.store.owo()
+        self.trackers = _trackers("hips", "chest")
+        for key, spot in self.trackers["spots"].items():
+            spot.update(self.store.trackers()["spots"][key])
+        return super().get_suits_status()
+
+    def set_bhaptics_device(self, part, **changes):
+        self.store.set_bhaptics_device(part, **changes)
+
+    def set_owo_muscle(self, muscle, **changes):
+        self.store.set_owo_muscle(muscle, **changes)
+
+    def set_tracker(self, key, **changes):
+        self.store.set_tracker_spot(key, **changes)
+
+    def saved(self, kind):
+        return {"part": lambda: self.store.bhaptics()["devices"],
+                "muscle": lambda: self.store.owo()["muscles"],
+                "tracker": lambda: self.store.trackers()["spots"]}[kind]()
+
+
+class _UndoHost(_Host, hk.HistoryMixin):
+    def __init__(self, qapp, controller):
+        super().__init__(controller)
+        self.qapp, page = qapp, self.window
+        self.window = QMainWindow()
+        self.window.setStatusBar(QStatusBar())
+        self.window.setCentralWidget(page)
+        self._history_install()
+        self.window.resize(1200, 1900)
+        self.window.show()
+        qapp.processEvents()
+
+    def set_status_message(self, text):
+        pass
+
+
+@pytest.fixture
+def undo_page(qapp):
+    history = sh.SettingsHistory()
+    old = sh.activate(history)
+    c = _StoreController(history)
+    h = _UndoHost(qapp, c)
+    history.on_restored(c.store, lambda _changes: h.refresh_suits_status())
+    yield h, c
+    h.window.close()
+    hk.uninstall(qapp)
+    sh.activate(old)
+
+
+@pytest.mark.parametrize("kind, name, before, moved", [
+    ("part", "strength", 100, 50), ("muscle", "top", 50, 90),
+    ("tracker", "strength", 100, 50), ("tracker", "top", 60, 80),
+    ("part", "on", True, False), ("muscle", "on", True, False),
+    ("tracker", "on", True, False)])
+def test_ctrl_z_with_another_part_open_leaves_that_one_alone(
+        qapp, undo_page, kind, name, before, moved):
+    h, c = undo_page
+    chips, card, sliders, setter, a, b = CARDS[kind]
+    row, card = getattr(h, chips).chips, getattr(h, card)
+    key = "enabled" if name == "on" else sliders[name]
+    other = False if name == "on" else 30
+    getattr(c, setter)(a, **{key: before})
+    getattr(c, setter)(b, **{key: other})
+    h.refresh_suits_status()
+    c.settings_history.clear()
+
+    def values():
+        if name != "on":
+            getattr(card, name).flush()              # what its timer does a moment later
+        return c.saved(kind)[a][key], c.saved(kind)[b][key]
+
+    QTest.mouseClick(row[a], Qt.LeftButton)
+    w = getattr(card, name)
+    at = QPoint(4, (w if name == "on" else w.slider).height() // 2)
+    if name == "on":
+        QTest.mouseClick(w, Qt.LeftButton, Qt.NoModifier, at)
+    else:
+        QTest.mousePress(w.slider, Qt.LeftButton, Qt.NoModifier, at)
+        w.slider.setValue(w._to_slider(moved))
+        QTest.mouseRelease(w.slider, Qt.LeftButton, Qt.NoModifier, at)
+    assert values() == (moved, other)
+    QTest.mouseClick(row[b], Qt.LeftButton)
+    qapp.sendPostedEvents(None, QEvent.DeferredDelete)
+    h._history_key("undo", h.window)
+    assert values() == (before, other)
+    h._history_key("redo", h.window)
+    assert h._history_line.asking == (name == "top")     # a limit raised again: asked
+    if h._history_line.asking:
+        QTest.mouseClick(h._history_line.yes, Qt.LeftButton)
+    assert values() == (moved, other)
 
 
 # ---- the contact check ---------------------------------------------------------

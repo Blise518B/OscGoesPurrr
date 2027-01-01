@@ -990,7 +990,8 @@ back:
       made by `tools/make_suit_figure.py` -- with every bHaptics dot placed in
       the drawing's own pixels and OWO's muscle patches around them) with
       `suits_cards` (the inspector's part, muscle and tracker cards that
-      open with a line from her, the chips, the contact check's pills);
+      open with a line from her, each part with value controls of its own,
+      the chips, the contact check's pills);
       `friends_list`, `friends_panel`, `friends_window` (the panel popped
       out into a window of its own), `friends_account` (a friend's VRChat
       account: the list's In your VRChat instance chips, dragged onto a
@@ -1857,6 +1858,10 @@ recalculate.
   arming, a shocker / an action / the hub / sharing back on, a limit
   loosened, a friend or the web remote allowed more, ⚡ YOLO, a category
   unlocked, OWO back on or a ceiling raised, PSVR2's command cap raised.
+  Because a step goes back through the control it was made with, a card
+  that shows several things in turn never points one control at another of
+  them: each thing gets new controls, their callbacks bound to its id
+  (`ui/views/suits_cards._refill`).
 * `utilities.py` — small helpers (`value_to_hex_color`,
   `toggle_windows_console`, `create_default_icon`).
 * `update_checker.py` — sealed one-shot GitHub release check
