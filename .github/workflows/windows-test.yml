@@ -46,6 +46,8 @@ jobs:
             requirements*.txt
             constraints.txt
 
+      # PyInstaller is in here because the toy server step below reads the
+      # release's exe with it; build_OGP.bat would install it by itself.
       - name: Python packages
         run: |
           python -m venv venv
@@ -73,8 +75,7 @@ jobs:
           src\intiface-engine\intiface-engine.exe --version
 
       # build_OGP.bat ends in a `pause`, which an empty stdin answers. It
-      # uses the venv that is there already; one without PyInstaller makes it
-      # stop right after installing it.
+      # uses the venv that is there already.
       - name: Build
         run: |
           cmd /c "tools\build_OGP.bat < nul"

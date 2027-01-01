@@ -45,12 +45,15 @@ if not exist "%VENV_PY%" (
     )
 )
 
+REM cmd fills in %errorlevel% when it reads a whole ( ) block, before any of
+REM it runs: a check inside one needs !errorlevel! or it sees the result of
+REM the command before the block.
 echo [1/4] Checking for PyInstaller...
 "%VENV_PY%" -m pip show pyinstaller >nul 2>&1
 if %errorlevel% neq 0 (
     echo PyInstaller not found. Installing...
     "%VENV_PY%" -m pip install pyinstaller
-    if %errorlevel% neq 0 (
+    if !errorlevel! neq 0 (
         echo [ERROR] Failed to install PyInstaller.
         popd
         pause
