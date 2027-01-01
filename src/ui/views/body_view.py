@@ -9,12 +9,15 @@ A dot fills as it's touched, a patch as its muscle plays, a puck as its
 tracker buzzes; something switched off is drawn dim, and a bHaptics part
 you don't have (the page's You have) isn't drawn at all. A dot, patch or
 puck your avatar has no contact for gets a dashed amber ring (the page's
-contact check).
+contact check). A dot with a mixer (suit_mixer.py) wears a white rim around
+a smaller dot -- a grey one while the avatar you wear has nothing for it.
 
 Click a dot to pick its part and the muscle around it, a patch for just the
 muscle, a puck for its tracker -- the page opens their cards beside her,
 each with a line from here (anchor) -- and empty space to close them. A
-held dot is felt: a gentle test through the router until let go.
+held dot is felt: a gentle test through the router until let go. A right
+click on a dot opens its mixer, and while a mixer's dots are being chosen
+(set_choosing) a click puts one in or takes it out.
 
 Her pictures (src/Images/suits, made by tools/make_suit_figure.py) are line
 art alone, tinted at paint time in the accent, so she follows the colour
@@ -26,7 +29,7 @@ Painted, not built from widgets: one cheap repaint per live tick.
 
 import math
 import os
-from typing import Callable, Dict, FrozenSet, Iterable, Optional, Sequence, Tuple
+from typing import Callable, Dict, FrozenSet, Iterable, Mapping, Optional, Sequence, Tuple
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import (
@@ -52,6 +55,7 @@ FIGURE_ALPHA = 0.5                       # her lines, quieter than the dots
 CAPTION_PX = 11
 
 Point = Tuple[float, float]
+Dot = Tuple[str, int]                    # a bHaptics motor: (position, index)
 
 
 # ---- where everything sits on her (the drawing's pixels) ---------------------
@@ -147,6 +151,18 @@ def _blend(a: str, b: str, t: float) -> QColor:
                   round(ca.blue() + (cb.blue() - ca.blue()) * t))
 
 
+def paint_mixed(p: QPainter, c: QPointF, r: float, rim: QColor, well: QColor,
+                edge: QColor, fill: QColor) -> None:
+    """A dot with a mixer: its rim, a gap, and the dot itself inside. No
+    wider than a dot and a half -- the sleeves' are close together."""
+    p.setPen(QPen(rim, 1.5))
+    p.setBrush(well)
+    p.drawEllipse(c, r + 1.3, r + 1.3)
+    p.setPen(QPen(edge, 1.2))
+    p.setBrush(fill)
+    p.drawEllipse(c, r - 2.0, r - 2.0)
+
+
 def _outset(path: QPainterPath, by: float) -> QPainterPath:
     """`path` grown outward by `by` px (for a ring drawn around it)."""
     stroker = QPainterPathStroker()
@@ -164,10 +180,14 @@ class BodyView(QWidget):
     def __init__(self, on_hold: Optional[Callable[[str, int, bool], None]] = None,
                  on_pick: Optional[Callable[[Optional[str], Optional[str], Optional[str]],
                                             None]] = None,
+                 on_mix: Optional[Callable[[str, int], None]] = None,
+                 on_choose: Optional[Callable[[str, int], None]] = None,
                  parent=None):
         super().__init__(parent)
         self._on_hold = on_hold
         self._on_pick = on_pick
+        self._on_mix = on_mix
+        self._on_choose = on_choose
         self._frame: Dict[str, Sequence[float]] = {}
         self._owo: Dict[str, float] = {}
         self._trackers: Dict[str, float] = {}
@@ -175,6 +195,10 @@ class BodyView(QWidget):
         self._part: Optional[str] = None
         self._muscle: Optional[str] = None
         self._tracker: Optional[str] = None
+        self._dot: Optional[Dot] = None                # the dot its part was picked by
+        self._mixed: Dict[Dot, bool] = {}              # dots with a mixer -> does it play
+        self._marked: FrozenSet[Dot] = frozenset()     # the open mixer's
+        self._choosing = False
         self._parts_off: FrozenSet[str] = frozenset()
         self._parts_shown: FrozenSet[str] = frozenset(PLACES)
         self._muscles_off: FrozenSet[str] = frozenset()
@@ -248,12 +272,34 @@ class BodyView(QWidget):
         self._missing_dots, self._missing_muscles, self._missing_trackers = state
         self.update()
 
-    def select(self, part: Optional[str], muscle: Optional[str],
-               tracker: Optional[str] = None) -> None:
-        """Mark what the inspector shows (no callback)."""
-        if (part, muscle, tracker) != (self._part, self._muscle, self._tracker):
-            self._part, self._muscle, self._tracker = part, muscle, tracker
+    def set_mixed(self, dots: Mapping[Dot, bool]) -> None:
+        """The dots with a mixer, and whether it plays on the worn avatar
+        (False: the avatar has none of its parameters)."""
+        if dict(dots) != self._mixed:
+            self._mixed = dict(dots)
             self.update()
+
+    def set_marked(self, dots: Iterable[Dot], choosing: bool = False) -> None:
+        """The dots of the mixer that is open beside her; `choosing`: a
+        click puts a dot in it or takes it out (on_choose)."""
+        state = (frozenset(dots), bool(choosing))
+        if state != (self._marked, self._choosing):
+            self._marked, self._choosing = state
+            self.update()
+
+    def select(self, part: Optional[str], muscle: Optional[str],
+               tracker: Optional[str] = None, dot: Optional[int] = None) -> None:
+        """Mark what the inspector shows (no callback). `dot`: which of the
+        part's dots it was picked by."""
+        picked = (part, int(dot)) if part is not None and dot is not None else None
+        state = (part, muscle, tracker, picked)
+        if state != (self._part, self._muscle, self._tracker, self._dot):
+            self._part, self._muscle, self._tracker, self._dot = state
+            self.update()
+
+    def picked_dot(self) -> Optional[int]:
+        """The dot its part was picked by (None: by its chip)."""
+        return self._dot[1] if self._dot is not None else None
 
     def selection(self) -> Tuple[Optional[str], Optional[str]]:
         """(part, muscle) picked."""
@@ -314,7 +360,10 @@ class BodyView(QWidget):
     def anchor(self, kind: str, name: Optional[str]) -> Optional[QPointF]:
         """Where the line to its card starts (kind "part", "muscle" or
         "tracker"): the right edge of a part's dots, a patch or a puck, at
-        its middle. None for something not on her right now."""
+        its middle. None for something not on her right now. "mixer" is the
+        open one's dots (`name` isn't read)."""
+        if kind == "mixer":
+            return self._mixer_anchor()
         if kind == "part" and name in self._parts_shown and self._show_bh:
             pts = [self.dot_center(name, i) for i in range(len(PLACES[name][2]))]
             return QPointF(max(p.x() for p in pts) + self.dot_radius() + 2,
@@ -326,6 +375,15 @@ class BodyView(QWidget):
             c = self.tracker_center(name)
             return QPointF(c.x() + self.puck_radius() + 2, c.y())
         return None
+
+    def _mixer_anchor(self) -> Optional[QPointF]:
+        """The right-most of the open mixer's dots that are on her."""
+        pts = [self.dot_center(p, i) for p, i in self._marked
+               if p in self._parts_shown and self._show_bh]
+        if not pts:
+            return None
+        c = max(pts, key=lambda p: (round(p.x()), -p.y()))
+        return QPointF(c.x() + self.dot_radius() + 3, c.y())
 
     def _hit_tracker(self, pos: QPointF) -> Optional[str]:
         reach = (self.puck_radius() + 3.0) ** 2
@@ -361,12 +419,28 @@ class BodyView(QWidget):
     # ---- input -----------------------------------------------------------
     def mousePressEvent(self, event) -> None:
         pos = event.position()
+        if event.button() == Qt.RightButton:
+            # a dot's mixer; nothing is picked or felt by it
+            dot = self._hit_dot(pos)
+            if dot is not None and self._on_mix is not None:
+                self._on_mix(*dot)
+            event.accept()
+            return
+        if event.button() != Qt.LeftButton:
+            event.ignore()
+            return
+        if self._choosing:
+            dot = self._hit_dot(pos)
+            if dot is not None and self._on_choose is not None:
+                self._on_choose(*dot)
+            event.accept()
+            return
         tracker = self._hit_tracker(pos)
         dot = None if tracker is not None else self._hit_dot(pos)
         if tracker is not None:
             self._pick(None, None, tracker)
         elif dot is not None:
-            self._pick(dot[0], muscle_at(*dot), None)
+            self._pick(dot[0], muscle_at(*dot), None, dot[1])
             if self._on_hold is not None:
                 self._held = dot
                 self._on_hold(dot[0], dot[1], True)
@@ -376,13 +450,17 @@ class BodyView(QWidget):
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
+        if event.button() != Qt.LeftButton:
+            event.accept()
+            return
         if self._held is not None and self._on_hold is not None:
             self._on_hold(self._held[0], self._held[1], False)
         self._held = None
         super().mouseReleaseEvent(event)
 
-    def _pick(self, part: Optional[str], muscle: Optional[str], tracker: Optional[str]) -> None:
-        self.select(part, muscle, tracker)
+    def _pick(self, part: Optional[str], muscle: Optional[str], tracker: Optional[str],
+              dot: Optional[int] = None) -> None:
+        self.select(part, muscle, tracker, dot)
         if self._on_pick is not None:
             self._on_pick(part, muscle, tracker)
 
@@ -468,6 +546,7 @@ class BodyView(QWidget):
     def _paint_dots(self, p: QPainter, dim: QColor, well: QColor, warn: QPen) -> None:
         vib, mid, tint = _theme.tri(_theme.BHAPTICS_HUE)
         r = self.dot_radius()
+        rim, quiet = QColor(_theme.CHROME["txt"]), QColor(_theme.CHROME["muted"])
         for position, (_view, _a, points) in PLACES.items():
             if position not in self._parts_shown:
                 continue
@@ -484,9 +563,23 @@ class BodyView(QWidget):
                     fill = QColor(tint) if picked and not off else well
                 edge = dim if off else QColor(vib)
                 c = self.dot_center(position, i)
-                p.setPen(QPen(edge, 2.0 if picked else 1.3))
-                p.setBrush(fill)
-                p.drawEllipse(c, r, r)
+                mixed = self._mixed.get((position, i))
+                marked = (position, i) in self._marked
+                if marked:
+                    # the open mixer's: a halo, drawn first so it stays under
+                    p.setPen(Qt.NoPen)
+                    halo = QColor(vib)
+                    halo.setAlphaF(0.35)
+                    p.setBrush(halo)
+                    p.drawEllipse(c, r + 4.0, r + 4.0)
+                if mixed is None and not marked:
+                    here = self._dot == (position, i)
+                    p.setPen(QPen(edge, 2.8 if here else 2.0 if picked else 1.3))
+                    p.setBrush(fill)
+                    p.drawEllipse(c, r, r)
+                else:
+                    paint_mixed(p, c, r, dim if off else quiet if mixed is False else rim,
+                                well, edge, fill)
                 if i in missing and not off:
                     p.setPen(warn)
                     p.setBrush(Qt.NoBrush)

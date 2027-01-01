@@ -54,6 +54,10 @@ class FakeRouter:
     def __init__(self, *a, **k):
         self.running = False
         self.config = None
+        self.holds = []
+
+    def hold_source(self, mixer_id, source_id, seconds):
+        self.holds.append((mixer_id, source_id, seconds))
 
     def start(self):
         self.running = True
@@ -270,3 +274,130 @@ def test_trackers_follow_their_switch_their_role_and_your_placing():
     h._features[sf.FEATURE_TRACKERS] = False
     h._trackers_feature_changed(False)
     assert not eng.running and not h.suits_router.running
+
+
+# ---- mixers (suit_mixer.py) ------------------------------------------------------
+
+BONES = {f"{b}_{s}": v for b in ("MPB_L", "MPB_R")
+         for s, v in (("IsGrabbed", True), ("IsPosed", False), ("Angle", 0.1),
+                      ("Stretch", 0.5), ("Squish", 0.0))}
+
+
+@pytest.fixture
+def mixing(monkeypatch):
+    """A facade with its settings in memory and an avatar to wear."""
+    h = Host({sf.FEATURE_BHAPTICS: True})
+    h._suits_init()
+    worn = dict(BONES, Boop=True)
+    monkeypatch.setattr(h, "_suits_avatar_names", lambda: worn or None, raising=False)
+    monkeypatch.setattr(sf.store, "get_all_parameters", lambda: dict(worn))
+    return h, worn
+
+
+def test_a_picked_stretch_makes_a_mixer_the_router_gets(mixing):
+    h, _worn = mixing
+    mid = h.add_suit_mixer(["VestFront/2"], "/avatar/parameters/MPB_L_Stretch")
+    h.add_suit_mixer_source(mid, "Boop")
+    m, = h.get_suit_mixers()["mixers"]
+    assert (m["label"], m["on"]) == ("Left chest · dot 3", True)
+    assert [(s["kind"], s["parameter"]) for s in m["sources"]] == [
+        ("physbone", "MPB_L"), ("bool", "Boop")]
+    assert all(m["found"].values())
+    routed = h.suits_router.config[0]["bhaptics"]["mixers"]
+    assert [x["id"] for x in routed] == [mid]
+    h.remove_suit_mixer(mid)
+    assert h.suits_router.config[0]["bhaptics"]["mixers"] == []
+
+
+def test_another_avatar_is_told_apart_from_none(mixing):
+    h, worn = mixing
+    h.add_suit_mixer(["VestFront/2"], "MPB_L_Stretch")
+    worn.clear()
+    worn["Ear_Stretch"] = 0.0
+    m, = h.get_suit_mixers()["mixers"]
+    assert m["on"] is False and set(m["found"].values()) == {False}
+    worn.clear()                                     # no avatar yet: nothing to say
+    m, = h.get_suit_mixers()["mixers"]
+    assert m["on"] is True and set(m["found"].values()) == {None}
+
+
+def test_live_reads_the_avatar_without_a_suit(mixing):
+    h, worn = mixing
+    mid = h.add_suit_mixer(["VestFront/2"], "MPB_L_Stretch")
+    sid = h.get_suit_mixers()["mixers"][0]["sources"][0]["id"]
+    assert h.get_suit_mixer_live(mid)[sid]["value"] == 0.5
+    assert h.get_suit_mixer_live(mid)[sid]["held"] is True
+    worn.clear()
+    assert h.get_suit_mixer_live(mid) == {}
+    assert h.get_suit_mixer_live("gone") == {}
+
+
+def test_a_new_name_says_what_it_is_and_an_unknown_one_says_nothing(mixing):
+    h, _worn = mixing
+    mid = h.add_suit_mixer(["VestFront/2"], "MPB_L_Squish")
+
+    def src():
+        return h.suits_settings.mixer(mid)["sources"][0]
+    sid = src()["id"]
+    h.set_suit_mixer_source(mid, sid, parameter="MPB_R")       # another bone: same state
+    assert (src()["kind"], src()["parameter"], src()["what"]) == ("physbone", "MPB_R", "Squish")
+    h.set_suit_mixer_source(mid, sid, parameter="Boop")
+    assert (src()["kind"], src()["parameter"]) == ("bool", "Boop")
+    h.set_suit_mixer_source(mid, sid, parameter="NotHere")     # an avatar not worn now
+    assert (src()["kind"], src()["parameter"]) == ("bool", "NotHere")
+    h.set_suit_mixer_source(mid, sid, parameter="MPB_L_Stretch")
+    assert (src()["kind"], src()["parameter"], src()["what"]) == ("physbone", "MPB_L", "Stretch")
+
+
+def test_the_offer_is_taken_once(mixing):
+    h, _worn = mixing
+    offers = h.get_suit_mixers()["offers"]
+    assert [o["bones"] for o in offers] == [["MPB_L"], ["MPB_R"]]
+    for o in offers:
+        h.add_suit_mixer_offer(o["points"], o["bones"])
+    got = h.get_suit_mixers()
+    assert [m["label"] for m in got["mixers"]] == ["Left chest", "Right chest"]
+    assert got["offers"] == []
+
+
+def test_feeling_a_source_needs_the_suit_and_output(mixing, monkeypatch):
+    h, _worn = mixing
+    assert h.hold_suit_mixer_source("m", "s", True) is False       # no suit
+    h.bhaptics_engine.is_connected = True
+    assert h.hold_suit_mixer_source("m", "s", True) is True
+    monkeypatch.setattr(h, "get_master_scale", lambda: 0.0)
+    assert h.hold_suit_mixer_source("m", "s", True) is False       # Off
+    assert h.hold_suit_mixer_source("m", "s", False) is True       # letting go always
+    assert h.suits_router.holds == [("m", "s", sf.HOLD_MAX_S), ("m", "s", None)]
+
+
+def test_a_bone_typed_for_another_avatar_is_a_bone_until_told_otherwise(mixing):
+    h, _worn = mixing
+    mid = h.add_suit_mixer(["VestFront/2"], "OtherTail")
+
+    def src():
+        return h.suits_settings.mixer(mid)["sources"][0]
+    assert (src()["kind"], src()["parameter"]) == ("physbone", "OtherTail")
+    h.set_suit_mixer_source(mid, src()["id"], kind="bool")
+    assert (src()["kind"], src()["parameter"]) == ("bool", "OtherTail")
+    h.set_suit_mixer_source(mid, src()["id"], parameter="MPB_L")
+    assert (src()["kind"], src()["parameter"]) == ("physbone", "MPB_L")
+    h.set_suit_mixer_source(mid, src()["id"], kind="float")     # one it has: its stretch
+    assert (src()["kind"], src()["parameter"]) == ("float", "MPB_L_Stretch")
+
+
+def test_live_says_what_anti_stuck_let_go_of(mixing, monkeypatch):
+    h, _worn = mixing
+    mid = h.add_suit_mixer(["VestFront/2"], "MPB_L_Stretch")
+    sid = h.suits_settings.mixer(mid)["sources"][0]["id"]
+    assert h.get_suit_mixer_live(mid)[sid]["stuck"] is False
+    monkeypatch.setattr(h.suits_router, "live", lambda: {"stuck": {(mid, sid)}})
+    assert h.get_suit_mixer_live(mid)[sid]["stuck"] is True
+
+
+def test_the_page_can_tell_another_avatar(mixing):
+    h, worn = mixing
+    before = h.get_suits_avatar_key()
+    assert h.get_suits_avatar_key() == before
+    worn["Ear_Stretch"] = 0.0
+    assert h.get_suits_avatar_key() != before

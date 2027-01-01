@@ -126,3 +126,82 @@ def test_a_part_that_connects_is_added_to_what_you_have():
     assert SuitsSettingsManager().bhaptics()["have"] == ["vest", "arms", "head"]
     s.set_bhaptics_option("have", ["feet"])
     assert SuitsSettingsManager().bhaptics()["have"] == ["feet"]
+
+
+# ---- mixers (suit_mixer.py) --------------------------------------------------------
+
+def test_a_mixer_is_stored_with_its_first_source():
+    s = SuitsSettingsManager()
+    assert s.mixers() == []
+    mid = s.add_mixer(["VestFront/2", "VestFront/3"], {"kind": "physbone", "parameter": "MPB_L"})
+    sid = s.add_mixer_source(mid, {"kind": "bool", "parameter": "Boop"})
+    s.set_mixer(mid, touch=30, mix="max")
+    s.set_mixer_source(mid, sid, level=60)
+    again = SuitsSettingsManager().mixer(mid)
+    assert again == s.mixer(mid)
+    assert (again["touch"], again["mix"]) == (30, "max")
+    assert [(x["kind"], x["parameter"], x["level"]) for x in again["sources"]] == [
+        ("physbone", "MPB_L", 100), ("bool", "Boop", 60)]
+
+
+def test_a_dot_stays_in_the_mixer_that_has_it():
+    s = SuitsSettingsManager()
+    a = s.add_mixer(["VestFront/2"], {})
+    b = s.add_mixer(["VestFront/2", "VestFront/3"], {})
+    assert s.mixer(b)["points"] == ["VestFront/3"]
+    s.set_mixer(b, points=["VestFront/2", "VestFront/3", "VestFront/6"])
+    assert s.mixer(b)["points"] == ["VestFront/3", "VestFront/6"]
+    assert s.mixer(a)["points"] == ["VestFront/2"]
+    assert s.add_mixer(["VestFront/2"], {}) == ""            # no dot left for it
+
+
+def test_the_last_source_or_dot_takes_the_mixer():
+    s = SuitsSettingsManager()
+    mid = s.add_mixer(["VestFront/2"], {"parameter": "Tail"})
+    s.remove_mixer_source(mid, s.mixer(mid)["sources"][0]["id"])
+    assert s.mixers() == [] and s.mixer(mid) == {}
+    mid = s.add_mixer(["VestFront/2"], {"parameter": "Tail"})
+    s.set_mixer(mid, points=[])
+    assert s.mixers() == []
+
+
+def test_another_kind_is_still_the_same_parameter():
+    s = SuitsSettingsManager()
+    mid = s.add_mixer(["VestFront/2"], {"kind": "physbone", "parameter": "Tail", "what": "Squish"})
+    sid = s.mixer(mid)["sources"][0]["id"]
+    s.set_mixer_source(mid, sid, kind="float")
+    assert s.mixer(mid)["sources"][0]["parameter"] == "Tail_Squish"
+    s.set_mixer_source(mid, sid, kind="physbone")
+    src = s.mixer(mid)["sources"][0]
+    assert (src["id"], src["parameter"], src["what"]) == (sid, "Tail", "Squish")
+
+
+def test_a_hand_edited_mixer_is_cleaned():
+    with open(SuitsSettingsManager.FILE_PATH, "w", encoding="utf-8") as f:
+        json.dump({"bhaptics": {"mixers": [
+            {"points": ["VestFront/2", "Moon/1"], "touch": 900, "mix": "times",
+             "sources": [{"kind": "magic", "parameter": 7, "gain": "loud", "level": 400}, 3]},
+            {"points": []}, "garbage"]}}, f)
+    m, = SuitsSettingsManager().mixers()
+    assert (m["points"], m["touch"], m["mix"]) == (["VestFront/2"], 100, "add")
+    assert [(x["kind"], x["parameter"], x["gain"], x["level"]) for x in m["sources"]] == [
+        ("physbone", "", 1.0, 100)] * 2
+
+
+def test_ctrl_z_brings_a_mixer_and_a_source_back():
+    import settings_history as sh
+    hist = sh.SettingsHistory(clock=iter(range(0, 10_000, 10)).__next__)
+    old = sh.activate(hist)
+    try:
+        s = SuitsSettingsManager()
+        mid = s.add_mixer(["VestFront/2"], {"parameter": "Tail"})
+        s.add_mixer_source(mid, {"kind": "bool", "parameter": "Boop"})
+        before = s.mixers()
+        s.remove_mixer_source(mid, before[0]["sources"][0]["id"])
+        assert hist.undo().status == sh.DONE
+        assert s.mixers() == before
+        s.remove_mixer(mid)
+        assert hist.undo().status == sh.DONE
+        assert s.mixers() == before
+    finally:
+        sh.activate(old)

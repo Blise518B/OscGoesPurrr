@@ -663,7 +663,9 @@ class DemoController:
             "continuous": [], "impacts": [], "pulls": []}
 
         # ---- suits ----
-        self.bh_settings = _clean_bhaptics({"auto_connect": True})
+        self.bh_settings = _clean_bhaptics({"auto_connect": True, "mixers": [
+            {"id": "m1", "points": [f"VestFront/{i}" for i in (2, 3, 6, 7)],
+             "sources": [{"id": "s1", "kind": "physbone", "parameter": "Breast_L"}]}]})
         self.owo_settings = _clean_owo({})
         self.body_map = body_map
 
@@ -1212,6 +1214,16 @@ class DemoController:
                 "trackers": dict(self._demo_trackers(),
                                  antistuck=self.get_suit_antistuck("trackers")),
                 "output_off": False}
+
+    def get_suit_mixers(self):
+        """The left chest, played by its PhysBone's stretch too."""
+        import suit_mixer
+        return {"mixers": [dict(m, label=suit_mixer.label_of(m["points"]), on=True,
+                                found={s["id"]: True for s in m["sources"]})
+                           for m in self.bh_settings["mixers"]], "offers": []}
+
+    def get_suit_mixer_live(self, mixer_id):
+        return {"s1": {"value": 0.62, "level": 0.57, "held": True}}
 
     # ---- PSVR2 headset -------------------------------------------------------
     def get_psvr2_status(self):

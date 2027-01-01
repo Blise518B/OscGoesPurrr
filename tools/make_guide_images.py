@@ -73,7 +73,8 @@ class Shot:
     folder: str                 # under guide/docs/ ("" = guide/docs/img)
     page: str                   # the app page
     keep: object = "window"     # "window" | "page" | ("card", title[, names]) |
-                                # ("widget", title) | ("sidebar", top, bottom)
+                                # ("widget", title) | ("attr", the window's own name for
+                                # it) | ("sidebar", top, bottom)
     size: tuple = None          # None: WINDOW for a whole-window shot, else (CROP_W, 900)
     do: tuple = ()              # ("click", title) | ("scroll", title) | ("call", fn) | ("pump", ms)
     pad: int = 10               # around a card / widget
@@ -116,6 +117,13 @@ def _group_id(ctl):
     if not groups:
         raise SystemExit("the demo has no friend group")
     return groups[0]["id"]
+
+
+def _open_mixer(shots, _page):
+    """The demo's mixer on the left chest, open beside her."""
+    shots.ui._on_suits_mixer_chip("m1")
+    shots.ui._refresh_suits_live()
+    shots.pump(200)
 
 
 def _control_mode(shots, _page):
@@ -213,6 +221,8 @@ SHOTS = (
 
     # ---- suits, PSVR2 ---------------------------------------------------------------
     Shot("suits", "suits", "Suits", size=(1100, 800), note="the Suits page"),
+    Shot("suit-mixer", "suits", "Suits", ("attr", "_suits_stage"), size=(1100, 1100),
+         do=(("call", _open_mixer),), pad=0, note="a mixer on the left chest"),
     Shot("suit-antistuck", "suits", "Suits", ("card", "bHaptics anti-stuck", ("paramCard",)),
          size=(1000, 2400), do=(("scroll", "bHaptics anti-stuck"),),
          note="the bHaptics suit's own anti-stuck card"),
@@ -291,9 +301,11 @@ def render(shots, shot: Shot):
     elif keep[0] == "sidebar":
         side = _window_rect(shots, shots.ui.sidebar_frame)
         rect = QRect(side.x(), keep[1], side.width(), keep[2] - keep[1])
-    elif keep[0] in ("card", "widget"):
+    elif keep[0] in ("card", "widget", "attr"):
         names = keep[2] if len(keep) > 2 else CARDS
-        w = _card(shots, page, keep[1], names) if keep[0] == "card" else shots._find(page, keep[1])
+        w = (_card(shots, page, keep[1], names) if keep[0] == "card"
+             else getattr(shots.ui, keep[1]) if keep[0] == "attr"
+             else shots._find(page, keep[1]))
         if w is None:
             raise SystemExit(f"{page}: nothing titled {keep[1]!r}")
         if shots._rect(w) is None or shots._rect(w).height() < w.height():

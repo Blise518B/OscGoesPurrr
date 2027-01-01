@@ -802,6 +802,24 @@ what to do.
   each node of each input layer and each OWO muscle on its own, before
   they're mixed, so a frozen input is cut (part-way) or fades (held at the
   top) without silencing a live one under it.
+  **Mixers (`suit_mixer.py`, pure):** a bHaptics dot can play more than its
+  own touch -- a PhysBone's stretch, squish, angle or grab, a Float or a
+  Bool. One mixer has a list of dots (a dot is in one mixer only), up to
+  eight sources, how much of the dots' own touch stays (half, to start: a
+  contact is all or nothing, so at full nothing could be added to it) and
+  Add up or Strongest. `SuitsRouter._mixed` puts them into the frame
+  *between* `bhaptics_frame` and `bhaptics_dots`, so each part's switch and
+  strength, the total strength, Off and a quiet VRChat hold for a mixed dot
+  with nothing of their own; OWO reads the body as it was before, so no
+  mixer ever reaches the EMS. Sources go through the bHaptics anti-stuck on
+  the value as it came in, each on its own timer; a PhysBone someone is
+  holding gets the longer of the two times (held still isn't stuck). A
+  mixer with none of its sources on the worn avatar is passed over: its
+  dots play their own touch in full. Names are the avatar's own, except
+  VRCFury's `VF<n>_` in front, whose number changes with every upload:
+  `NameFinder` takes the one parameter that is the same without it, and
+  none when two are. `notify` wakes the router for the mixers' parameters
+  too.
 * **`psvr2_router.py` — one contact onto the PSVR2 headset.** Ported from
   the full edition: a raw contact receiver (not an OGB zone) shaped by
   threshold and gain (`compute_psvr2_level`, pure) into the engine's 0..1
@@ -1714,7 +1732,10 @@ manager is owned by `SessionsFacade` instead):
   contacts, connect-on-start (on); OWO's On / Off, address, game id,
   frequency, per-muscle top, overall ceiling (starts at 60 %), whether it
   follows bHaptics' contacts, connect-on-start (off); the shared zone
-  routes. Every value cleaned on the way in and out — it feeds the EMS
+  routes. The bHaptics block's `mixers` (`suit_mixer.py`) each have an
+  `id`, and so has each source, so Ctrl+Z follows them through a removal;
+  taking the last dot or source takes the mixer, so an empty one is never
+  stored. Every value cleaned on the way in and out — it feeds the EMS
   gate. On / Off has its own setters (`set_bhaptics_enabled` /
   `set_owo_enabled`), never the generic option setters.
 * **`coyote_settings`** (`CoyoteSettingsManager`, owned by

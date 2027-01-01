@@ -175,9 +175,11 @@ and the manual way.
 - 🦺 **Haptic suits** — a bHaptics suit, sleeves or head straight over
   Bluetooth (no bHaptics Player), and an OWO suit through the My OWO app,
   from your avatar's bHaptics and OWO contacts. The Suits page draws them on
-  a body and says which contacts the avatar you wear has. OWO is EMS: it
-  connects only when you press Connect and starts capped at 60 %. Each suit
-  is off until you switch it on in Settings → Features.
+  a body and says which contacts the avatar you wear has. Right-click a
+  bHaptics dot for its mixer: a pulled PhysBone, or any other parameter,
+  plays it too. OWO is EMS: it connects only when you press Connect and
+  starts capped at 60 %. Each suit is off until you switch it on in
+  Settings → Features.
 - 📳 **Trackers that vibrate** — a Vive Tracker with a Haptic Pancake, a
   Tundra with a Tundra Tapper: they buzz from your avatar's contacts, using
   Haptic Pancake's parameter names, so an avatar set up for it works as it

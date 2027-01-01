@@ -531,6 +531,20 @@ Pancake")** -- see below. She's ChatGPT-drawn line art
 at paint time -- never hand-drawn SVG people (he found those creepy). Every
 dot is placed in the drawing's own pixels (`body_view.PLACES`), so new
 drawings mean re-checking the dots. Keep these true:
+* **A dot can have a mixer** (Blise's ask, 2027-01-01, a friend's idea;
+  `suit_mixer.py`, `ui/views/suits_mixer.py`): besides its own touch it plays
+  PhysBones (stretch, squish, angle, grabbed), Floats and Bools, each with
+  its own amount. Right-click a dot, or *Add mixer…* on its card; *Choose
+  dots* or *Whole left chest* gives one mixer several dots. A mixed dot has
+  a white rim, grey while the worn avatar has none of its sources. Keep
+  these true: a right click never buzzes and never opens a popup menu; a dot
+  is in one mixer only; OWO (EMS) never plays a mixer; it is mixed before
+  the part's strength and On / Off, so every rule of a dot holds for a mixed
+  one; a mixer whose sources the worn avatar doesn't have is passed over; a
+  PhysBone's name is stored without its `_Stretch`, and VRCFury's changing
+  `VF<n>_` in front of one is looked past; every slider and box on the card
+  belongs to the mixer it was made for (Ctrl+Z can move it after another one
+  was opened).
 * **bHaptics** talks Bluetooth itself (`bleak`, `bhaptics_ble.py` /
   `bhaptics_engine.py` / `bhaptics_models.py`) — never through the
   bHaptics Player, which must be closed (one connection per suit; Let go
@@ -759,6 +773,12 @@ AppImage shows the exe's `b<n>`. To build or test it on this PC, run the
 script in an Ubuntu 22.04 container (Docker Desktop is installed) — it
 needs the repo copied into the container's own disk, not a Windows bind
 mount, or the Rust build crawls.
+
+**Trying a branch on Windows:** pushing a `claude/**` branch to GitHub builds
+a test exe (`.github/workflows/windows-test.yml`: the suits tests,
+`build_OGP.bat`, and whether its window comes up) and keeps it as the run's
+artifact `OscGoesPurrr-Test` for 30 days. It is no release and publishes
+nothing.
 
 **Never push this branch itself to `public`.** Its history carries a
 personal email on every commit and the full history of the backends this

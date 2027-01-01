@@ -30,6 +30,47 @@ pucks.
   dashed amber ring marks what's missing.
 - Touches light up as they land.
 
+## Mixers
+
+A dot normally plays its own contact. A mixer lets other things on your
+avatar play it too: a PhysBone someone pulls, another contact, anything with
+a parameter.
+
+1. **Right-click** the dot. (Or click it, then **Add mixer…** on the card.)
+2. For more dots than one, press **Whole left chest** (or whichever patch it
+   sits in), or **Choose dots** and click them on her.
+3. Press **+ Add source** and pick from the list. Pull the bone in VRChat and
+   watch which value moves; `Tail_Stretch` is the PhysBone *Tail* being pulled.
+
+Dots with a mixer have a white rim. It turns grey on an avatar that has none
+of the mixer's sources; those dots then play their own touch as usual.
+
+![A mixer on the left chest](./img/suit-mixer.png)
+*A mixer on the left chest: the dots' own touch at half, and a PhysBone's stretch on top.*
+
+On the card:
+
+- **Their own touch** is how much of the dots' contact stays. A contact is
+  all or nothing, so at 100 % a touched dot is already full and the sources
+  can't add to it.
+- **Add up** plays the touch and every source together, up to full.
+  **Strongest** plays only the strongest of them.
+- Each source has its **Amount**, a bar with what it reads **Now**, and
+  **Hold to feel**. **Fine-tune** has **Starts at**, **Sensitivity** (a bone
+  that never reads more than a third needs about × 3) and **Only while
+  grabbed**.
+- A PhysBone has four things to follow: **Stretch**, **Squish**, **Angle** and
+  **Grabbed**. It needs a name in its *Parameter* field in Unity, and OGP
+  reads it by that name.
+
+The suit's **Anti-stuck** watches the sources too. A PhysBone that freezes
+part-way is let go of after a second, and so is a radial left in the middle; a
+PhysBone somebody keeps holding, or a Bool that stays on, plays for about ten
+seconds and then fades. **anti-stuck** beside *Now* says when that happened.
+
+If your avatar has PhysBones on its chest, the **Mixers** line under her offers
+to set them up in one click. OWO never plays a mixer, only the touch itself.
+
 ## Connect
 
 1. **Close the bHaptics Player.** A suit takes one connection at a time.

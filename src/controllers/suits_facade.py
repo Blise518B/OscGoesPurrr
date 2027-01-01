@@ -14,7 +14,7 @@ Assumes the host controller (OscGoesPurrrApp) has `self.thread_queue`,
 `self.tracker_engine` and `self.suits_router`.
 """
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 import body_map
 from bhaptics_engine import BHapticsEngine
@@ -22,9 +22,11 @@ from owo_engine import OwoEngine
 from parameter_store import store
 from settings.suits import SuitsSettingsManager
 from suits_router import SuitsRouter
+import suit_mixer
 from tracker_engine import TrackerEngine
 import tracker_spots
 import vrchat_avatars
+from utilities import strip_param_prefix
 
 FEATURE_BHAPTICS = "feature_bhaptics"
 FEATURE_OWO = "feature_owo"
@@ -33,6 +35,8 @@ FEATURE_TRACKERS = "feature_trackers"
 # What the page's bHaptics Test sends: a gentle buzz on every dot of one
 # position, this long.
 TEST_HOLD_S = 0.6
+# A dot or a mixer's source held on the page lets go by itself after this.
+HOLD_MAX_S = 5.0
 # The OWO Test button: one short pulse, capped again by the engine.
 OWO_TEST_INTENSITY = 10
 
@@ -325,7 +329,142 @@ class SuitsFacade:
 
     def bhaptics_hold_dot(self, position: str, index: int, held: bool) -> None:
         """The body picture: press a dot to feel it, let go to stop."""
-        self.suits_router.hold_dot(position, index, 5.0 if held else None)
+        self.suits_router.hold_dot(position, index, HOLD_MAX_S if held else None)
+
+    # ---- mixers (suit_mixer.py): more than a dot's own touch plays it ------
+
+    def get_suit_mixers(self) -> Dict[str, Any]:
+        """{"mixers", "offers"}. Each mixer is as it's stored plus "label"
+        (its dots, in words), "found" (source id -> whether the worn avatar
+        has its parameter; None while there is nothing to check, or no name
+        yet) and "on" -- does it mix on this avatar? One with none of its
+        sources there is passed over. "offers": mixers to start from on this
+        avatar (suit_mixer.suggestions)."""
+        mixers = self.suits_settings.mixers()
+        names = self._suits_avatar_names()
+        finder = suit_mixer.NameFinder()
+        for m in mixers:
+            m["label"] = suit_mixer.label_of(m["points"])
+            m["found"] = {s["id"]: (None if names is None or not s["parameter"]
+                                    else suit_mixer.source_found(s, names, finder))
+                          for s in m["sources"]}
+            m["on"] = (any(m["found"].values()) if names is not None
+                       else any(s["parameter"] for s in m["sources"]))
+        return {"mixers": mixers,
+                "offers": suit_mixer.suggestions(names, mixers) if names else []}
+
+    def get_suit_mixer_live(self, mixer_id: str) -> Dict[str, Dict[str, Any]]:
+        """What each of a mixer's sources reads right now (source id ->
+        {"value", "level", "held", "stuck"}), straight from the avatar: it
+        shows without a suit connected. "stuck": the suit's anti-stuck let go
+        of it, until it moves again. A source the avatar doesn't have is left
+        out."""
+        stuck = self.suits_router.live().get("stuck") or ()
+        finder = self.__dict__.setdefault("_suit_mixer_names", suit_mixer.NameFinder())
+        params = store.get_all_parameters() or {}
+        out = {}
+        for s in self.suits_settings.mixer(mixer_id).get("sources") or ():
+            read = suit_mixer.read_source(s, params, finder)
+            if read is not None:
+                _key, value, held = read
+                out[s["id"]] = {"value": value, "held": held,
+                                "level": suit_mixer.shape(s, value, held),
+                                "stuck": (mixer_id, s["id"]) in stuck}
+        return out
+
+    def get_suits_avatar_key(self) -> Tuple[str, int]:
+        """Changes when another avatar is worn or has told more of itself:
+        the page then looks again at what it has."""
+        get_id = getattr(self, "get_current_avatar_id", None)
+        return (get_id() if get_id is not None else "", len(store.get_all_parameters() or {}))
+
+    def _suit_source_for(self, parameter: str) -> Dict[str, Any]:
+        """What a picked or typed name is on the worn avatar: a PhysBone
+        (its bare name and which of its states), a Bool or a Float."""
+        name = strip_param_prefix(parameter)
+        return suit_mixer.guess_source(name, self._suits_avatar_names(),
+                                       (store.get_all_parameters() or {}).get(name))
+
+    def add_suit_mixer(self, points: List[str], parameter: str = "") -> str:
+        """A mixer on these dots, its first source this parameter ("" = one
+        to be named on the card). Its id, "" when every dot has one."""
+        source = self._suit_source_for(parameter) if parameter else {}
+        mid = self.suits_settings.add_mixer(points, source)
+        self._suits_push_config()
+        return mid
+
+    def add_suit_mixer_offer(self, points: List[str], bones: List[str]) -> str:
+        """Take one of get_suit_mixers' offers: these PhysBones' stretch."""
+        mid = ""
+        for bone in bones:
+            source = {"kind": "physbone", "parameter": bone}
+            if not mid:
+                mid = self.suits_settings.add_mixer(points, source)
+            else:
+                self.suits_settings.add_mixer_source(mid, source)
+        self._suits_push_config()
+        return mid
+
+    def set_suit_mixer(self, mixer_id: str, **changes) -> None:
+        """"points", "touch" (how much of the dots' own touch stays, %) or
+        "mix" ("add" / "max")."""
+        self.suits_settings.set_mixer(mixer_id, **changes)
+        self._suits_push_config()
+
+    def remove_suit_mixer(self, mixer_id: str) -> None:
+        self.suits_settings.remove_mixer(mixer_id)
+        self._suits_push_config()
+
+    def add_suit_mixer_source(self, mixer_id: str, parameter: str = "") -> str:
+        source = self._suit_source_for(parameter) if parameter else {}
+        sid = self.suits_settings.add_mixer_source(mixer_id, source)
+        self._suits_push_config()
+        return sid
+
+    def set_suit_mixer_source(self, mixer_id: str, source_id: str, **changes) -> None:
+        """Change a source. A new "parameter" on its own also sets what it
+        is, from the avatar: `Tail_Stretch` is the PhysBone Tail's stretch."""
+        if set(changes) == {"parameter"}:
+            name = strip_param_prefix(changes["parameter"])
+            now = next((s for s in self.suits_settings.mixer(mixer_id).get("sources") or ()
+                        if s["id"] == source_id), {})
+            if name == now.get("parameter"):
+                return
+            guess, names = self._suit_source_for(name), self._suits_avatar_names() or ()
+            # Another bone keeps which of its states is followed, and a plain
+            # name the avatar doesn't have says nothing about what it is.
+            if guess["parameter"] == name and (
+                    now.get("kind") == guess["kind"]
+                    or name not in names and not suit_mixer.is_bone_of(name, names)):
+                guess = {"parameter": name}
+            changes = guess
+        elif set(changes) == {"kind"}:
+            # Typed for an avatar not worn now, and taken for a PhysBone: as
+            # a Float or a Bool it is still the name that was typed.
+            now = next((s for s in self.suits_settings.mixer(mixer_id).get("sources") or ()
+                        if s["id"] == source_id), {})
+            if (now.get("kind") == "physbone" and not suit_mixer.source_found(
+                    now, self._suits_avatar_names() or (), suit_mixer.NameFinder())):
+                changes = {**changes, "parameter": now["parameter"]}
+        self.suits_settings.set_mixer_source(mixer_id, source_id, **changes)
+        self._suits_push_config()
+
+    def remove_suit_mixer_source(self, mixer_id: str, source_id: str) -> None:
+        """Take a source off; the last one takes the mixer with it."""
+        self.suits_settings.remove_mixer_source(mixer_id, source_id)
+        self._suits_push_config()
+
+    def hold_suit_mixer_source(self, mixer_id: str, source_id: str, held: bool) -> bool:
+        """Feel it, held on a source's card: that source at full, as its
+        mixer plays it."""
+        if held and not self.bhaptics_engine.is_connected:
+            self.log_message("bHaptics: connect the suit before testing.")
+            return False
+        if held and self.get_master_scale() <= 0.0:
+            self.log_message("bHaptics test held back: output is Off.")
+            return False
+        self.suits_router.hold_source(mixer_id, source_id, HOLD_MAX_S if held else None)
+        return True
 
     # ------------------------------------------------------------------
     # OWO

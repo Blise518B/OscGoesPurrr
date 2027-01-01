@@ -2,7 +2,7 @@
 shows only the suits that are switched on and the bHaptics parts you
 have, says what's connected, puts every dot, patch and tracker on her,
 hands a pressed dot to the controller and opens its part's and muscle's
-cards with a line to each, checks the avatar's contacts, saves a slider to
+cards with a line to each, opens a dot's mixer on a right click, checks the avatar's contacts, saves a slider to
 the part it was moved for, and keeps the EMS ceiling away from the scroll
 wheel."""
 
@@ -12,9 +12,10 @@ import pytest
 
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QImage, QMouseEvent, QWheelEvent
-from PySide6.QtWidgets import QApplication, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QPushButton, QStackedWidget, QVBoxLayout, QWidget
 
 import body_map
+import suit_mixer
 from settings.suits import _clean_bhaptics, _clean_owo
 from ui.views import body_view
 from ui.views.device_frame import DeviceFrameMixin
@@ -37,6 +38,34 @@ class FakeController:
         self.owo_connected = False
         self.detected = {"positions": [], "owo": []}
         self.trackers = None
+        self.mixing = {"mixers": [], "offers": []}
+        self.mix_live = {}
+
+    def get_suit_mixers(self):
+        return self.mixing
+
+    def get_suit_mixer_live(self, mixer_id):
+        return self.mix_live
+
+    def add_suit_mixer(self, points, parameter=""):
+        self.calls.append(("add_suit_mixer", (points, parameter), {}))
+        self.mix(points, [{"id": "s1", "kind": "physbone", "parameter": "Tail"}])
+        return self.mixing["mixers"][-1]["id"]
+
+    def set_suit_mixer(self, mixer_id, **changes):
+        self.calls.append(("set_suit_mixer", (mixer_id,), changes))
+        m = next(m for m in self.mixing["mixers"] if m["id"] == mixer_id)
+        m.update(changes)
+        m["points"] = suit_mixer.clean_points(m["points"])
+
+    def mix(self, points, sources=({"id": "s1", "parameter": "Tail"},), on=True):
+        """A stored mixer, as the facade lists it."""
+        m = suit_mixer.clean_mixer({"points": points, "sources": list(sources)},
+                                   [x["id"] for x in self.mixing["mixers"]])
+        self.mixing["mixers"].append(dict(
+            m, label=suit_mixer.label_of(m["points"]), on=on,
+            found={s["id"]: on for s in m["sources"]}))
+        return m["id"]
 
     def get_suits_status(self):
         return {"bhaptics": {"available": True, "wanted": True, "released": False,
@@ -519,3 +548,296 @@ def test_the_rows_reach_the_controller_by_slot(qapp):
     assert sets == [("bhaptics", False, "Default/bhaptics"),
                     ("bhaptics:arms", False, "Default/bhaptics:arms"),
                     ("owo", False, "Default/owo")]
+
+
+# ---- mixers (suits_mixer.py) --------------------------------------------------------
+
+def _click(body, position, index, button=Qt.LeftButton):
+    point = body.dot_center(position, index)
+    body.mousePressEvent(QMouseEvent(QMouseEvent.MouseButtonPress, point, point,
+                                     button, button, Qt.NoModifier))
+    body.mouseReleaseEvent(QMouseEvent(QMouseEvent.MouseButtonRelease, point, point,
+                                       button, Qt.NoButton, Qt.NoModifier))
+
+
+CHEST = ["VestFront/2", "VestFront/3", "VestFront/6", "VestFront/7"]
+
+
+def test_a_right_click_opens_a_dots_mixer_and_plays_nothing(qapp):
+    c = FakeController()
+    h = _Host(c)
+    _click(h._suits_body, "VestFront", 6, Qt.RightButton)
+    card = h._suits_mixer_card
+    assert not card.isHidden() and card.title.text() == "Left chest · dot 7"
+    assert h._suits_part_card.isHidden() and h._suits_muscle_card.isHidden()
+    assert card.mix_box.isHidden() and card.remove.isHidden()     # nothing stored yet
+    assert not c.calls
+    _click(h._suits_body, "VestFront", 6, Qt.MiddleButton)
+    assert not c.calls
+
+
+def test_the_part_card_leads_there_too(qapp):
+    c = FakeController()
+    h = _Host(c)
+    _click(h._suits_body, "VestFront", 6)
+    assert h._suits_part_card.dot_name.text() == "This dot (7)"
+    assert h._suits_part_card.mixer.text() == "Add mixer…"
+    h._suits_part_card.mixer.click()
+    assert not h._suits_mixer_card.isHidden()
+    h._suits_mixer_card.back.click()
+    assert h._suits_mixer_card.isHidden()
+    assert h._suits_body.selection()[0] == "VestFront" and h._suits_body.picked_dot() == 6
+    h._on_suits_part_chip("VestFront")                # the whole part: no one dot
+    assert h._suits_part_card.dot_row.isHidden()
+
+
+def test_a_left_click_on_a_mixed_dot_opens_its_mixer_and_still_feels_it(qapp):
+    c = FakeController()
+    c.mix(CHEST)
+    h = _Host(c)
+    _click(h._suits_body, "VestFront", 2)
+    assert h._suits_mixer_card.title.text() == "Left chest"
+    assert [n for n, _a, _k in c.calls] == ["bhaptics_hold_dot", "bhaptics_hold_dot"]
+
+
+def test_the_first_source_stores_it_with_the_chosen_dots(qapp, monkeypatch):
+    import ui.views.suits as suits_view
+    asked = {}
+    monkeypatch.setattr(suits_view, "open_osc_variable_picker",
+                        lambda parent, on_pick, **k: asked.update(k, pick=on_pick))
+    c = FakeController()
+    h = _Host(c)
+    _click(h._suits_body, "VestFront", 6, Qt.RightButton)
+    assert h._suits_mixer_card.patch.text() == "Whole left chest"
+    h._suits_mixer_card.patch.click()
+    assert h._suits_mixer_card.title.text() == "Left chest"
+    assert h._suits_mixer_card.patch.isHidden()
+    h._suits_mixer_card.add.click()
+    assert asked["keep"] == asked["first"] == (suits_view.param_filters.PHYSBONES,)
+    asked["pick"]("  ")                                # picked nothing
+    assert not c.calls
+    asked["pick"]("Tail_Stretch")
+    (name, (points, parameter), _k), = c.calls
+    assert (name, sorted(points), parameter) == ("add_suit_mixer", CHEST, "Tail_Stretch")
+    assert list(h._suits_mixer_card.boxes) == ["s1"]
+    assert h._suits_mixer_row.chips[h._suits_mix["id"]].isChecked()
+
+
+def test_choosing_dots_takes_the_clicks(qapp):
+    c = FakeController()
+    mid = c.mix(["VestFront/2"])
+    c.mix(["VestBack/0"])
+    h = _Host(c)
+    _click(h._suits_body, "VestFront", 2, Qt.RightButton)
+    h._suits_mixer_card.choose.click()
+    _click(h._suits_body, "VestFront", 3)
+    assert c.mixing["mixers"][0]["points"] == ["VestFront/2", "VestFront/3"]
+    _click(h._suits_body, "VestBack", 0)               # another mixer's stays there
+    assert "another mixer" in h._suits_mixer_card.note.text()
+    _click(h._suits_body, "VestFront", 2)
+    _click(h._suits_body, "VestFront", 3)              # the last one stays
+    assert c.mixing["mixers"][0]["points"] == ["VestFront/3"]
+    assert "at least one" in h._suits_mixer_card.note.text()
+    assert {n for n, _a, _k in c.calls} == {"set_suit_mixer"}      # nothing was felt
+    assert h._suits_mix["id"] == mid
+    h._suits_mixer_card.choose.click()
+    _click(h._suits_body, "VestFront", 10)             # done: a click is a click again
+    assert h._suits_mixer_card.isHidden() and not h._suits_part_card.isHidden()
+
+
+def test_a_mixed_dot_looks_different_and_grey_where_it_waits(qapp):
+    from ui import theme
+    c = FakeController()
+    h = _Host(c)
+    b = h._suits_body
+    b.setFixedSize(640, 700)
+
+    def rim(position, index):
+        """The colours of the ring around a dot."""
+        image = b.grab().toImage()
+        centre, out = b.dot_center(position, index), set()
+        for r in range(4, 9):
+            px = image.pixelColor(int(centre.x()) + r, int(centre.y()))
+            out.add((px.red(), px.green(), px.blue()))
+        return out
+
+    def near(colours, want):
+        rgb = tuple(int(want[i:i + 2], 16) for i in (1, 3, 5))
+        return any(all(abs(a - w) < 40 for a, w in zip(px, rgb)) for px in colours)
+    white, grey = theme.CHROME["txt"], theme.CHROME["muted"]
+    assert not near(rim("VestFront", 0), white)
+    c.mix(["VestFront/0"])
+    h.refresh_suits_status()
+    assert near(rim("VestFront", 0), white)
+    assert not h._suits_legend["mixed"][0].isHidden()
+    c.mixing["mixers"][0]["on"] = False
+    h.refresh_suits_status()
+    assert near(rim("VestFront", 0), grey) and not near(rim("VestFront", 0), white)
+    assert "not on this avatar" in next(iter(h._suits_mixer_row.chips.values())).text()
+
+
+def test_a_mixed_dot_without_a_contact_isnt_missing_one(qapp):
+    c = FakeController()
+    c.bs["have"] = ["vest"]
+    c.detected = {"positions": [], "owo": [], "source": "avatar",
+                  "contacts": {"VestFront": tuple(range(1, 20)), "VestBack": tuple(range(20))}}
+    h = _Host(c)
+    assert h._suits_body._missing_dots == {"VestFront": frozenset({0})}
+    c.mix(["VestFront/0"])
+    h.refresh_suits_status()
+    assert h._suits_body._missing_dots == {}
+    c.mixing["mixers"][0]["on"] = False                # its sources aren't there either
+    h.refresh_suits_status()
+    assert h._suits_body._missing_dots == {"VestFront": frozenset({0})}
+
+
+def test_a_sources_box_reaches_the_controller(qapp):
+    c = FakeController()
+    mid = c.mix(CHEST, [{"id": "s1", "parameter": "Tail"},
+                        {"id": "s2", "kind": "bool", "parameter": "Boop"}])
+    h = _Host(c)
+    h._on_suits_mixer_chip(mid)
+    bone, boop = h._suits_mixer_card.boxes.values()
+    assert not bone.what_row.isHidden() and boop.what_row.isHidden()
+    assert not bone.fine_btn.isHidden() and boop.fine_btn.isHidden()
+    bone.what.button(2).click()
+    boop.kind.button(1).click()
+    bone.name.setText("Ear")
+    bone.name.editingFinished.emit()
+    bone.name.editingFinished.emit()                   # Enter, then leaving the field
+    boop.remove.click()
+    bone.feel.pressed.emit()
+    bone.feel.released.emit()
+    h._suits_mixer_card.mix.button(1).click()
+    assert c.calls == [
+        ("set_suit_mixer_source", (mid, "s1"), {"what": "Angle", "held_only": True}),
+        ("set_suit_mixer_source", (mid, "s2"), {"kind": "float"}),
+        ("set_suit_mixer_source", (mid, "s1"), {"parameter": "Ear"}),
+        ("remove_suit_mixer_source", (mid, "s2"), {}),
+        ("hold_suit_mixer_source", (mid, "s1", True), {}),
+        ("hold_suit_mixer_source", (mid, "s1", False), {}),
+        ("set_suit_mixer", (mid,), {"mix": "max"})]
+
+
+def test_the_card_shows_what_a_source_reads(qapp):
+    c = FakeController()
+    mid = c.mix(CHEST)
+    c.mix_live = {"s1": {"value": 0.62, "level": 0.5, "held": True}}
+    h = _Host(c)
+    h.main_stack = QStackedWidget()                    # it reads only while it's on screen
+    h.views["Suits"] = h.main_stack.widget(h.main_stack.addWidget(QWidget()))
+    h._on_suits_mixer_chip(mid)
+    h._refresh_suits_live()
+    box = h._suits_mixer_card.boxes["s1"]
+    assert box.meter.value() == 62 and box.held.text() == "held"
+    c.mix_live["s1"]["stuck"] = True
+    h._refresh_suits_live()
+    assert box.held.text() == "anti-stuck"
+    c.mix_live = {}
+    h._refresh_suits_live()
+    assert box.meter.value() == 0 and box.held.text() == ""
+
+
+def test_a_mixer_that_goes_leaves_an_empty_card_on_its_dots(qapp):
+    c = FakeController()
+    mid = c.mix(CHEST)
+    h = _Host(c)
+    h._on_suits_mixer_chip(mid)
+    gone = c.mixing["mixers"].pop()
+    h.refresh_suits_status()                           # its last source, or an undo
+    assert h._suits_mix["id"] == "" and not h._suits_mixer_card.boxes
+    assert h._suits_mixer_card.title.text() == "Left chest"
+    c.mixing["mixers"].append(gone)
+    h.refresh_suits_status()                           # Ctrl+Z again
+    assert h._suits_mix["id"] == mid and list(h._suits_mixer_card.boxes) == ["s1"]
+
+
+def test_the_offer_is_one_button(qapp):
+    c = FakeController()
+    h = _Host(c)
+    assert h._suits_mixer_row.offer.isHidden() and not h._suits_mixer_row.empty.isHidden()
+    c.mixing["offers"] = [
+        {"label": "Left chest", "points": CHEST, "bones": ["MPB_L"]},
+        {"label": "Right chest", "points": ["VestFront/0"], "bones": ["MPB_R"]}]
+    h.refresh_suits_status()
+    assert "MPB_L and MPB_R" in h._suits_mixer_row.offer_text.text()
+    h._suits_mixer_row.offer_btn.click()
+    assert [a for n, a, _k in c.calls if n == "add_suit_mixer_offer"] == [
+        (CHEST, ["MPB_L"]), (["VestFront/0"], ["MPB_R"])]
+
+
+def test_without_bhaptics_there_are_no_mixers(qapp):
+    c = FakeController(bh_on=False)
+    h = _Host(c)
+    assert h._suits_mixer_row.isHidden() and h._suits_mixers_lbl.isHidden()
+
+
+def test_another_avatar_is_noticed_while_the_page_is_open(qapp):
+    c = FakeController()
+    mid = c.mix(CHEST)
+    c.get_suits_avatar_key = lambda: ("avtr_a", 5)
+    h = _Host(c)
+    h.main_stack = QStackedWidget()
+    h.views["Suits"] = h.main_stack.widget(h.main_stack.addWidget(QWidget()))
+    h._refresh_suits_live()
+    c.mixing["mixers"][0]["on"] = False
+    for _ in range(7):
+        h._refresh_suits_live()
+    assert "not on" not in h._suits_mixer_row.chips[mid].text()     # same avatar: left alone
+    c.get_suits_avatar_key = lambda: ("avtr_b", 5)
+    for _ in range(7):
+        h._refresh_suits_live()
+    assert "not on this avatar" in h._suits_mixer_row.chips[mid].text()
+
+
+def test_an_old_slider_still_writes_to_its_own_mixer(qapp):
+    """Ctrl+Z moves the control a step was made with. With another mixer open
+    by then, that must not be the other one's value."""
+    c = FakeController()
+    a, b = c.mix(["VestFront/0"]), c.mix(["VestFront/10"])
+    h = _Host(c)
+    h._on_suits_mixer_chip(a)
+    touch, box = h._suits_mixer_card.touch, h._suits_mixer_card.boxes["s1"]
+    h._on_suits_mixer_chip(a)
+    assert h._suits_mixer_card.touch is touch          # the same mixer: the same slider
+    h._on_suits_mixer_chip(b)
+    assert h._suits_mixer_card.touch is not touch
+    touch.slider.setValue(4)
+    touch.flush()
+    box.level.slider.setValue(4)
+    box.level.flush()
+    assert c.calls == [("set_suit_mixer", (a,), {"touch": 20}),
+                       ("set_suit_mixer_source", (a, "s1"), {"level": 20})]
+
+
+def test_choosing_dots_and_placing_a_tracker_take_turns(qapp):
+    c = FakeController()
+    h = _Host(c)
+    _click(h._suits_body, "VestFront", 2, Qt.RightButton)
+    h._suits_placing = "LHR-1"
+    h._suits_mixer_card.choose.click()
+    assert h._suits_placing is None and h._suits_choosing
+    h._suits_start_placing("LHR-1")
+    assert h._suits_mix is None and not h._suits_choosing
+
+
+def test_a_mixer_on_a_part_she_doesnt_show_says_so(qapp):
+    c = FakeController()
+    mid = c.mix(["HandL/0"])
+    c.bs["have"] = ["vest"]
+    h = _Host(c)
+    h._on_suits_mixer_chip(mid)
+    assert not h._suits_mixer_card.choose.isEnabled()
+    assert "You have" in h._suits_mixer_card.hint.text()
+
+
+def test_a_long_offer_never_makes_the_page_wider(qapp):
+    c = FakeController()
+    h = _Host(c)
+    row = h._suits_mixer_row
+    narrow = row.minimumSizeHint().width()
+    c.mixing["offers"] = [{"label": "Left chest", "points": CHEST,
+                           "bones": [f"VF53_Breast_L_Chain_{i}" for i in range(6)]}]
+    h.refresh_suits_status()
+    assert "VF53_" not in row.offer_text.text()
+    assert row.minimumSizeHint().width() < narrow + 250

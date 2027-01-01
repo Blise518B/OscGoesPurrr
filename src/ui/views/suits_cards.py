@@ -20,6 +20,7 @@ import body_map
 from ui import theme as _theme
 from ui.layout_helpers import FlowLayout, hbox, vbox
 from ui.theme import BHAPTICS_HUE, OWO_HUE, TRACKERS_HUE
+from ui.views.body_view import paint_mixed
 from ui.views.pishock_cards import ValueSlider, mini_button, state_pill
 from ui.widgets import ToggleSwitch
 
@@ -84,12 +85,15 @@ def _hint() -> QLabel:
 
 class PartCard(QFrame):
     """The bHaptics part picked on the body: on or off, how strong a full
-    touch gets there, and a buzz on all its motors."""
+    touch gets there, a buzz on all its motors, and a mixer for the dot it
+    was picked by."""
 
     def __init__(self, on_enabled: Callable[[str, bool], None],
-                 on_strength: Callable[[str, int], None], on_test: Callable[[str], None]):
+                 on_strength: Callable[[str, int], None], on_test: Callable[[str], None],
+                 on_mixer: Optional[Callable[[str, int], None]] = None):
         super().__init__()
         self.part = "VestFront"
+        self.dot: Optional[int] = None
         self._filling = False
         self.frame, lay = _card(BHAPTICS_HUE)
         outer = vbox(0, 0)
@@ -109,13 +113,33 @@ class PartCard(QFrame):
         self.test = mini_button("Feel it", "A gentle buzz on every motor of this part.")
         self.test.clicked.connect(lambda _=False: on_test(self.part))
         lay.addWidget(self.test, 0, Qt.AlignLeft)
+        self.dot_row = QWidget()
+        row = hbox(0, 6)
+        self.dot_row.setLayout(row)
+        self.dot_name = QLabel("")
+        row.addWidget(self.dot_name, 1)
+        self.mixer = mini_button("Add mixer…", "Have something else play this dot too: a "
+                                 "PhysBone being pulled, a Float, a Bool. A right click "
+                                 "on the dot opens it as well.")
+        self.mixer.clicked.connect(
+            lambda _=False: None if self.dot is None or on_mixer is None
+            else on_mixer(self.part, self.dot))
+        row.addWidget(self.mixer)
+        lay.addWidget(self.dot_row)
         self.hint = _hint()
         lay.addWidget(self.hint)
 
-    def show_part(self, part: str, cfg: Dict[str, Any]) -> None:
+    def show_part(self, part: str, cfg: Dict[str, Any], dot: Optional[int] = None,
+                  mixed: bool = False) -> None:
+        """`dot`: the one it was picked by (None: by its chip), and whether
+        that one has a mixer."""
         if part != self.part:
             self.strength.flush()            # a drag still saving belongs to the old part
-        self.part = part
+        self.part, self.dot = part, dot
+        self.dot_row.setVisible(dot is not None)
+        if dot is not None:
+            self.dot_name.setText(f"This dot ({dot + 1})")
+            self.mixer.setText("Its mixer…" if mixed else "Add mixer…")
         on = bool(cfg.get("enabled", True))
         self._filling = True
         try:
@@ -442,7 +466,9 @@ class Stage(QWidget):
         super().__init__()
         row = hbox(0, 16)
         self.setLayout(row)
-        row.addWidget(body, 1)
+        # her own height, not the column's: a tall card (a mixer with many
+        # sources) would stretch her, and the dots move under the pointer
+        row.addWidget(body, 1, Qt.AlignTop)
         row.addLayout(column)
         self.leaders = Leaders(self, lines)
 
@@ -454,8 +480,8 @@ class Stage(QWidget):
 
 class Swatch(QWidget):
     """The legend's mark, drawn as the body draws it (the font has none of
-    these glyphs): "dot" a bHaptics motor, "patch" an OWO muscle, "puck" a
-    tracker, "missing" the contact check's dashed ring. Coloured at paint
+    these glyphs): "dot" a bHaptics motor, "mixed" one with a mixer, "patch"
+    an OWO muscle, "puck" a tracker, "missing" the contact check's dashed ring. Coloured at paint
     time, so it follows the colour picker."""
 
     def __init__(self, hue: str, shape: str):
@@ -477,6 +503,9 @@ class Swatch(QWidget):
             p.setPen(QPen(QColor(vib), 1.3, Qt.DashLine))
             p.setBrush(Qt.NoBrush)
             p.drawEllipse(r.adjusted(-1.5, -1.5, 1.5, 1.5))
+        elif self._shape == "mixed":
+            paint_mixed(p, r.center(), 5.0, QColor(_theme.CHROME["txt"]), well,
+                        QColor(vib), QColor(tint))
         else:
             p.setPen(QPen(QColor(vib), 1.4))
             p.setBrush(well)

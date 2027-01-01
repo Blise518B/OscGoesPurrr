@@ -1,5 +1,6 @@
 """Suits page state: the bHaptics suit (the parts you have, per-position
-on/strength, who it reacts to, whether it follows OWO's contacts), the OWO
+on/strength, who it reacts to, whether it follows OWO's contacts, the
+mixers -- other avatar parameters that play a dot too, suit_mixer.py), the OWO
 suit (My OWO's address, frequency, per-muscle top and the overall ceiling
 -- EMS, so it never connects on its own unless asked), the zone routes
 both share, and the haptic trackers (each spot's on / strength / top and
@@ -15,6 +16,7 @@ from typing import Any, Dict, List
 
 import antistuck
 import body_map
+import suit_mixer
 import tracker_spots
 from ._base import JsonSettingsManager
 from ._paths import SUITS_SETTINGS_FILE
@@ -103,6 +105,7 @@ def _clean_bhaptics(b: Any) -> Dict[str, Any]:
         "follow_owo": bool(b.get("follow_owo", True)),
         "have": _have(b.get("have")),                # only these show on the page
         "devices": {pos: clean_device(devices.get(pos)) for pos in body_map.NODE_COUNTS},
+        "mixers": suit_mixer.clean_mixers(b.get("mixers")),
         "antistuck": antistuck.clean(b.get("antistuck")),
     }
 
@@ -280,6 +283,86 @@ class SuitsSettingsManager(JsonSettingsManager):
         dev.update({k: v for k, v in changes.items() if k in ("enabled", "intensity")})
         b["devices"][position] = clean_device(dev)
         self._save()
+
+    # ---- mixers (suit_mixer.py) ------------------------------------------
+    # A mixer has at least one dot and one source: taking the last of either
+    # takes the mixer, and its dots play their own touch again. Each has an
+    # id, as has each source, so Ctrl+Z follows them through a removal.
+    def mixers(self) -> List[Dict[str, Any]]:
+        return json.loads(json.dumps(self.settings["bhaptics"]["mixers"]))
+
+    def mixer(self, mixer_id: str) -> Dict[str, Any]:
+        """One mixer, {} when there's none by that id."""
+        return next((m for m in self.mixers() if m["id"] == mixer_id), {})
+
+    def _keep_mixers(self, mixers: List[Dict[str, Any]]) -> bool:
+        clean = suit_mixer.clean_mixers(mixers)
+        if clean == self.settings["bhaptics"]["mixers"]:
+            return False
+        self.settings["bhaptics"]["mixers"] = clean
+        self._save()
+        return True
+
+    def add_mixer(self, points: List[str], source: Dict[str, Any]) -> str:
+        """A mixer on these dots (those no other mixer has) with its first
+        source. Its id, "" when it can't be: no free dot, or too many."""
+        mixers = self.mixers()
+        taken = [p for m in mixers for p in m["points"]]
+        new = suit_mixer.clean_mixer({"points": points, "sources": [source]},
+                                     [m["id"] for m in mixers], taken)
+        if not new["points"] or len(mixers) >= suit_mixer.MAX_MIXERS:
+            return ""
+        self._keep_mixers(mixers + [new])
+        return new["id"]
+
+    def set_mixer(self, mixer_id: str, **changes) -> None:
+        """Its dots ("points"), how much of their own touch stays ("touch")
+        and how everything comes together ("mix"). A dot another mixer has
+        stays there."""
+        mixers = self.mixers()
+        for m in mixers:
+            if m["id"] == mixer_id:
+                changes = {k: v for k, v in changes.items() if k in ("points", "touch", "mix")}
+                if "points" in changes:
+                    taken = [p for o in mixers if o is not m for p in o["points"]]
+                    changes["points"] = suit_mixer.clean_points(changes["points"], taken)
+                m.update(changes)
+                self._keep_mixers(mixers)
+                return
+
+    def remove_mixer(self, mixer_id: str) -> None:
+        self._keep_mixers([m for m in self.mixers() if m["id"] != mixer_id])
+
+    def add_mixer_source(self, mixer_id: str, source: Dict[str, Any]) -> str:
+        """A source more. Its id, "" when the mixer already has the most."""
+        mixers = self.mixers()
+        for m in mixers:
+            if m["id"] == mixer_id and len(m["sources"]) < suit_mixer.MAX_SOURCES:
+                new = suit_mixer.clean_source(source, [s["id"] for s in m["sources"]])
+                m["sources"].append(new)
+                self._keep_mixers(mixers)
+                return new["id"]
+        return ""
+
+    def set_mixer_source(self, mixer_id: str, source_id: str, **changes) -> None:
+        """Change a source. Another "kind" on its own keeps the parameter it
+        is: a PhysBone's stretch becomes the Float of that name."""
+        mixers = self.mixers()
+        for m in mixers:
+            for s in m["sources"] if m["id"] == mixer_id else ():
+                if s["id"] == source_id:
+                    if "kind" in changes and "parameter" not in changes:
+                        changes = {**changes, **suit_mixer.switch_kind(s, changes["kind"])}
+                    s.update({k: v for k, v in changes.items() if k != "id"})
+                    self._keep_mixers(mixers)
+                    return
+
+    def remove_mixer_source(self, mixer_id: str, source_id: str) -> None:
+        mixers = self.mixers()
+        for m in mixers:
+            if m["id"] == mixer_id:
+                m["sources"] = [s for s in m["sources"] if s["id"] != source_id]
+        self._keep_mixers(mixers)
 
     # ---- OWO ------------------------------------------------------------
     def owo(self) -> Dict[str, Any]:

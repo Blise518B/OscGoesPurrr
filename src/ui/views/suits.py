@@ -11,7 +11,10 @@ bottom (Blise's ask, 2026-10-28: a picture of the body, not a list):
                   Click one and its card opens beside her with a line to
                   it (Blise's ask, 2026-10-28) -- its switch, strength, a
                   button to feel it and whether your avatar has its
-                  contacts (suits_cards.py); empty space closes them. The
+                  contacts (suits_cards.py); empty space closes them. A
+                  right click on a dot (or its card's button) opens its
+                  mixer instead: a PhysBone's stretch or any other
+                  parameter that plays it too (suits_mixer.py). The
                   chips under her list everything with its setting, and
                   the contact check what your avatar is missing. Press and
                   hold a dot to feel it;
@@ -34,7 +37,7 @@ Everything goes through the controller's Suits facade (Demeter rule); this
 file only draws widgets and forwards primitive values.
 """
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from PySide6.QtCore import QPoint, QPointF, Qt, QTimer
 from PySide6.QtWidgets import (
@@ -42,11 +45,14 @@ from PySide6.QtWidgets import (
 )
 
 import body_map
+import param_filters
+import suit_mixer
 from constants import *
-from ui.layout_helpers import clear_layout, hbox as _hbox, vbox as _vbox
+from ui.layout_helpers import FlowLayout, clear_layout, hbox as _hbox, vbox as _vbox
 from ui.views.antistuck_box import AntiStuckBox
 from ui.theme import BHAPTICS_HUE, OWO_HUE, TRACKERS_HUE
-from ui.views.body_view import TRACKER_NAMES, TRACKERS, BodyView
+from ui.osc_variable_picker import open_osc_variable_picker
+from ui.views.body_view import TRACKER_NAMES, TRACKERS, BodyView, muscle_at
 from ui.views.card_parts import segmented
 from ui.views.param_cards import CARD_W
 from ui.views.pishock_cards import ValueSlider, category_frame, state_pill
@@ -55,6 +61,7 @@ from ui.views.suits_cards import tracker_line
 from ui.views.suits_cards import (
     INSPECTOR_W, CheckRow, ChipRow, MuscleCard, PartCard, Stage, Swatch, TrackerCard,
 )
+from ui.views.suits_mixer import MIXER_W, MixerCard, MixerRow
 from ui.widgets import Card as _Card, ToggleSwitch
 from ui.frame_clock import when_on_screen
 
@@ -100,6 +107,15 @@ class SuitsMixin:
         self._suits_spots: Dict[str, Dict[str, Any]] = {}     # trackers there are
         self._suits_placing = None                            # serial being placed by a click
         self._suits_unplaced_sig = None
+        self._suits_mixers: List[Dict[str, Any]] = []         # as get_suit_mixers lists them
+        self._suits_offers: List[Dict[str, Any]] = []
+        # the mixer open beside her: {"id" ("" = not stored yet), "points",
+        # "dot" (the one it was opened by)}; None = none
+        self._suits_mix: Optional[Dict[str, Any]] = None
+        self._suits_choosing = False                          # its dots, by clicks on her
+        self._suits_mix_note = ""
+        self._suits_avatar_key = None                         # what the page last looked at
+        self._suits_looks = 0
         self._suits_contacts = None                           # {position: indices} or unknown
         self._suits_owo_contacts: set = set()
         self._suit_routes_parts = self._suits_parts_shown
@@ -204,18 +220,22 @@ class SuitsMixin:
         card, lay, _hdr = self._suits_card("Body")
         self._suits_body = BodyView(
             on_hold=lambda pos, i, held: self.controller.bhaptics_hold_dot(pos, i, held),
-            on_pick=lambda _part, _muscle, tracker: self._suits_on_pick(tracker))
+            on_pick=lambda _part, _muscle, tracker: self._suits_on_pick(tracker),
+            on_mix=self._suits_open_mixer, on_choose=self._suits_choose_dot)
         self._explain(self._suits_body, "Body",
                       "Click a part of her and its settings open beside her. Orange dots "
                       "are bHaptics motors, purple patches OWO's muscles, blue pucks haptic "
                       "trackers; each lights up as it plays. Press and hold a dot to feel "
-                      "it. A dashed amber ring: your avatar has no contact there. Front "
-                      "and back are drawn as seen from outside.")
+                      "it. Right-click one to open its mixer: a PhysBone being pulled, "
+                      "or anything else on your avatar, can play it too. A white rim: it "
+                      "has one. A dashed amber ring: your avatar has no contact there. "
+                      "Front and back are drawn as seen from outside.")
 
         self._suits_part_card = PartCard(
             on_enabled=lambda p, v: self.controller.set_bhaptics_device(p, enabled=v),
             on_strength=lambda p, v: self.controller.set_bhaptics_device(p, intensity=v),
-            on_test=lambda p: self.controller.bhaptics_test(p))
+            on_test=lambda p: self.controller.bhaptics_test(p),
+            on_mixer=self._suits_open_mixer)
         self._suits_muscle_card = MuscleCard(
             on_enabled=lambda m, v: self.controller.set_owo_muscle(m, enabled=v),
             on_top=lambda m, v: self.controller.set_owo_muscle(m, max=v),
@@ -228,38 +248,57 @@ class SuitsMixin:
             on_params=lambda k, text: self.controller.set_tracker(k, params=text),
             on_move=self._suits_start_placing,
             on_reset=self._suits_reset_place)
+        self._suits_mixer_card = MixerCard(
+            on_back=self._suits_mixer_back,
+            on_choose=self._suits_choose, on_patch=self._suits_mix_patch,
+            on_mixer=self._suits_set_mixer, on_add=self._suits_add_source,
+            on_remove=self._suits_remove_mixer, on_source=self._suits_set_source,
+            on_pick=self._suits_pick_source, on_source_remove=self._suits_remove_source,
+            on_source_hold=lambda mid, sid, held: self.controller.hold_suit_mixer_source(
+                mid, sid, held),
+            explain=self._explain)
         self._suits_pick_hint = self._suits_wrap(
-            "Click a part of her to set it up. Press and hold a dot to feel it.")
+            "Click a part of her to set it up. Press and hold a dot to feel it. "
+            "Right-click a dot to open its mixer.")
         self._suits_pick_hint.setFixedWidth(INSPECTOR_W)
         side = _vbox(0, 10)
         # the cards open level with what was picked (_suits_align_column)
         self._suits_col_pad = QWidget()
         self._suits_col_pad.setFixedHeight(COLUMN_TOP)
+        # as wide as the widest card, always: she would move aside for a mixer
+        # otherwise, and the dots from under the pointer
+        self._suits_col_pad.setFixedWidth(MIXER_W)
         side.addWidget(self._suits_col_pad)
         for w in (self._suits_pick_hint, self._suits_part_card, self._suits_muscle_card,
-                  self._suits_tracker_card):
-            side.addWidget(w)
+                  self._suits_tracker_card, self._suits_mixer_card):
+            # a card keeps its own width; the hint's words need the column's
+            # to wrap in
+            side.addWidget(w, 0, Qt.Alignment() if w is self._suits_pick_hint
+                           else Qt.AlignLeft)
         side.addStretch(1)
         self._suits_stage = Stage(self._suits_body, side, self._suits_leader_lines)
         lay.addWidget(self._suits_stage)
 
         legend = QWidget()
-        ll = _hbox(0, 6)
+        ll = FlowLayout(margin=0, h_spacing=20, v_spacing=4)
         legend.setLayout(ll)
         self._suits_legend: Dict[str, List[QWidget]] = {}
         for key, hue, shape, text in (
                 (BHAPTICS_HUE, BHAPTICS_HUE, "dot", "bHaptics motor — press and hold to feel it"),
+                ("mixed", BHAPTICS_HUE, "mixed", "has a mixer"),
                 (OWO_HUE, OWO_HUE, "patch", "OWO muscle — the dots inside it play it too"),
                 (TRACKERS_HUE, TRACKERS_HUE, "puck", "Haptic tracker"),
                 ("missing", "amber", "missing", "not on your avatar")):
             swatch = Swatch(hue, shape)
             words = self._suits_wrap(text)
             words.setWordWrap(False)
-            ll.addWidget(swatch)
-            ll.addWidget(words)
-            ll.addSpacing(14)
-            self._suits_legend[key] = [swatch, words]
-        ll.addStretch(1)
+            entry = QWidget()
+            el = _hbox(0, 6)
+            entry.setLayout(el)
+            el.addWidget(swatch)
+            el.addWidget(words)
+            ll.addWidget(entry)
+            self._suits_legend[key] = [entry, words]
         lay.addWidget(legend)
 
         self._suits_parts_lbl = self._suits_wrap("bHaptics parts you have")
@@ -267,6 +306,10 @@ class SuitsMixin:
         self._suits_part_chips = ChipRow([p for p, _n in body_map.POSITIONS], BHAPTICS_HUE,
                                          self._on_suits_part_chip)
         lay.addWidget(self._suits_part_chips)
+        self._suits_mixers_lbl = self._suits_wrap("Mixers")
+        lay.addWidget(self._suits_mixers_lbl)
+        self._suits_mixer_row = MixerRow(self._on_suits_mixer_chip, self._on_suits_mixer_offer)
+        lay.addWidget(self._suits_mixer_row)
         self._suits_muscles_lbl = self._suits_wrap("OWO muscles")
         lay.addWidget(self._suits_muscles_lbl)
         self._suits_muscle_chips = ChipRow(body_map.MUSCLES, OWO_HUE, self._on_suits_muscle_chip)
@@ -293,6 +336,10 @@ class SuitsMixin:
         self._explain(self._suits_part_chips, "bHaptics parts",
                       "Every part of the bHaptics suit you have, with its strength. Click "
                       "one to set it up beside her.")
+        self._explain(self._suits_mixer_row, "Mixers",
+                      "Dots that something else plays besides their own touch. Right-click "
+                      "a dot to make one: a PhysBone being pulled, a Float or a Bool on "
+                      "your avatar, each with its own amount.")
         self._explain(self._suits_muscle_chips, "OWO muscles",
                       "Every OWO muscle with its top. Click one to set it up beside her.")
         self._explain(self._suits_tracker_chips, "Trackers",
@@ -316,10 +363,12 @@ class SuitsMixin:
         return card
 
     def _on_suits_part_chip(self, part: str) -> None:
+        self._suits_close_mixer()
         self._suits_body.select(part, None, None)
         self._suits_fill_inspector()
 
     def _on_suits_muscle_chip(self, muscle: str) -> None:
+        self._suits_close_mixer()
         self._suits_body.select(None, muscle, None)
         self._suits_fill_inspector()
 
@@ -331,11 +380,182 @@ class SuitsMixin:
             self.controller.place_tracker(serial, tracker)
             self.refresh_suits_status()
             return
+        part, dot = self._suits_body.selection()[0], self._suits_body.picked_dot()
+        if part is not None and dot is not None and self._suits_mixer_at(part, dot):
+            self._suits_open_mixer(part, dot)        # a dot with one opens it
+            return
+        self._suits_close_mixer()
         self._suits_fill_inspector()
+
+    # ---- mixers (suits_mixer.py) -------------------------------------
+
+    def _suits_mixer_at(self, position: str, index: int) -> Optional[Dict[str, Any]]:
+        key = suit_mixer.point_key(position, index)
+        return next((m for m in self._suits_mixers if key in m["points"]), None)
+
+    def _suits_open_mixer(self, position: str, index: int) -> None:
+        """A dot's mixer beside her; one without opens an empty one, stored
+        once it has a source."""
+        mixer = self._suits_mixer_at(position, index)
+        self._suits_close_mixer()
+        self._suits_mix = {"id": mixer["id"] if mixer else "", "dot": (position, index),
+                           "points": list(mixer["points"]) if mixer
+                           else [suit_mixer.point_key(position, index)]}
+        self._suits_body.select(None, None, None)
+        self._suits_fill_inspector()
+
+    def _suits_close_mixer(self) -> None:
+        if self._suits_mix is not None:
+            self._suits_mixer_card.flush()
+        self._suits_mix, self._suits_choosing, self._suits_mix_note = None, False, ""
+
+    def _suits_open_mixer_now(self) -> Optional[Dict[str, Any]]:
+        """What the card shows: the open mixer as it is stored now. One that
+        is gone (its last source removed, an undo) is an empty one again on
+        the same dots; an empty one whose dot has since got one opens it."""
+        mix = self._suits_mix
+        if mix is None:
+            return None
+        stored = next((m for m in self._suits_mixers if m["id"] == mix["id"]), None)
+        if stored is None:
+            stored = next((m for m in self._suits_mixers
+                           if set(m["points"]) & set(mix["points"])), None)
+        mix["id"] = stored["id"] if stored else ""
+        if stored:
+            mix["points"] = list(stored["points"])
+        return stored or {"points": mix["points"]}
+
+    def _suits_mix_others(self) -> set:
+        """The dots other mixers have."""
+        mine = (self._suits_mix or {}).get("id")
+        return {p for m in self._suits_mixers if m["id"] != mine for p in m["points"]}
+
+    def _suits_mix_missing(self) -> List[str]:
+        """The dots of the patch it was opened in that it could still take."""
+        _name, patch = suit_mixer.patch_of(*self._suits_mix["dot"])
+        return [p for p in patch
+                if p not in self._suits_mix["points"] and p not in self._suits_mix_others()]
+
+    def _suits_set_points(self, points: List[str]) -> None:
+        mix = self._suits_mix
+        mix["points"] = points
+        if mix["id"]:
+            self.controller.set_suit_mixer(mix["id"], points=points)
+            self.refresh_suits_status()
+        else:
+            self._suits_fill_inspector()
+
+    def _suits_choose(self, on: bool) -> None:
+        self._suits_choosing, self._suits_mix_note = bool(on), ""
+        if on and self._suits_placing:          # one thing takes her clicks at a time
+            self._suits_placing = self._suits_unplaced_sig = None
+            self.refresh_suits_status()
+            return
+        self._suits_fill_inspector()
+
+    def _suits_choose_dot(self, position: str, index: int) -> None:
+        """Choosing dots: a click puts one in or takes it out. The last one
+        stays, and so does one another mixer has."""
+        if self._suits_mix is None:
+            return
+        key, points = suit_mixer.point_key(position, index), list(self._suits_mix["points"])
+        self._suits_mix_note = ""
+        if key in points and len(points) == 1:
+            self._suits_mix_note = "A mixer needs at least one dot."
+        elif key in points:
+            points.remove(key)
+        elif key in self._suits_mix_others():
+            self._suits_mix_note = "That dot is in another mixer: take it out there first."
+        else:
+            points.append(key)
+        if self._suits_mix_note:
+            self._suits_fill_inspector()
+        else:
+            self._suits_set_points(points)
+
+    def _suits_mix_patch(self) -> None:
+        if self._suits_mix is not None:
+            self._suits_set_points(self._suits_mix["points"] + self._suits_mix_missing())
+
+    def _suits_mixer_back(self) -> None:
+        """Back to the part's own card, at the dot it was opened by."""
+        if self._suits_mix is None:
+            return
+        position, index = self._suits_mix["dot"]
+        self._suits_close_mixer()
+        self._suits_body.select(position, muscle_at(position, index), None, index)
+        self._suits_fill_inspector()
+
+    def _suits_set_mixer(self, mixer_id: str, **changes) -> None:
+        self.controller.set_suit_mixer(mixer_id, **changes)
+        self.refresh_suits_status()
+
+    def _suits_remove_mixer(self) -> None:
+        mid = self._suits_mixer_card.mixer_id
+        self._suits_mixer_back()
+        self.controller.remove_suit_mixer(mid)
+        self.refresh_suits_status()
+
+    def _suits_set_source(self, mixer_id: str, sid: str, **changes) -> None:
+        self.controller.set_suit_mixer_source(mixer_id, sid, **changes)
+        self.refresh_suits_status()
+
+    def _suits_remove_source(self, mixer_id: str, sid: str) -> None:
+        self.controller.remove_suit_mixer_source(mixer_id, sid)
+        self.refresh_suits_status()
+
+    def _suits_add_source(self) -> None:
+        """A source more, picked from the avatar; the first one stores the
+        mixer."""
+        def add(name: str) -> None:
+            mix = self._suits_mix
+            if mix is None or not name.strip():
+                return
+            if mix["id"]:
+                self.controller.add_suit_mixer_source(mix["id"], name)
+            else:
+                mix["id"] = self.controller.add_suit_mixer(mix["points"], name) or ""
+            self.refresh_suits_status()
+        self._suits_open_picker(add)
+
+    def _suits_pick_source(self, mixer_id: str, sid: str) -> None:
+        self._suits_open_picker(
+            lambda name: self._suits_set_source(mixer_id, sid, parameter=name)
+            if name.strip() else None)
+
+    def _suits_open_picker(self, on_pick) -> None:
+        """The shared live-parameter picker, with PhysBones on top: every
+        other picker starts with them hidden."""
+        points = (self._suits_mix or {}).get("points") or []
+        open_osc_variable_picker(
+            (getattr(self, "dialog_parent", None) or self.window), on_pick,
+            allow_wildcards=False,
+            title=f"Pick a source for {suit_mixer.label_of(points)}",
+            subtitle="Pick what should play it too (double-click to choose) or type a "
+                     "name. Values update live: pull the PhysBone and watch which one "
+                     "moves. A PhysBone is listed only when its Parameter field is filled "
+                     "in in Unity.",
+            settings=self.controller,
+            keep=(param_filters.PHYSBONES,), first=(param_filters.PHYSBONES,))
+
+    def _on_suits_mixer_chip(self, mixer_id: str) -> None:
+        mixer = next((m for m in self._suits_mixers if m["id"] == mixer_id), None)
+        if mixer is not None:
+            self._suits_open_mixer(*suit_mixer.parse_point(mixer["points"][0]))
+
+    def _on_suits_mixer_offer(self) -> None:
+        """Set up what the avatar's chest PhysBones offer, and open it."""
+        made = [self.controller.add_suit_mixer_offer(o["points"], o["bones"])
+                for o in self._suits_offers]
+        self.refresh_suits_status()
+        made = [mid for mid in made if mid]
+        if made:
+            self._on_suits_mixer_chip(made[0])
 
     def _suits_start_placing(self, serial: str) -> None:
         """Place on her / Move: the next click on a spot puts it there
         (pressed again: cancelled)."""
+        self._suits_close_mixer()            # choosing its dots takes the clicks too
         self._suits_placing = None if self._suits_placing == serial else serial
         self._suits_unplaced_sig = None
         self.refresh_suits_status()
@@ -388,6 +608,7 @@ class SuitsMixin:
         self._suits_unplaced.setVisible(bool(loose))
 
     def _on_suits_tracker_chip(self, key: str) -> None:
+        self._suits_close_mixer()
         self._suits_body.select(None, None, key)
         self._suits_fill_inspector()
 
@@ -396,16 +617,26 @@ class SuitsMixin:
         its contact check; nothing picked shows the hint. A part you no
         longer have, or a tracker that's gone, is dropped from the pick."""
         body = self._suits_body
+        if not self._suits_bh_shown:
+            self._suits_close_mixer()
+        mixer = self._suits_open_mixer_now()
+        body.set_marked(suit_mixer.points_of(mixer) if mixer else (),
+                        choosing=bool(mixer) and self._suits_choosing)
         (part, muscle), tracker = body.selection(), body.picked_tracker()
+        dot = body.picked_dot()
         part = part if self._suits_bh_shown and part in self._suits_parts_shown else None
         muscle = muscle if self._suits_owo_on else None
         tracker = tracker if tracker in self._suits_spots else None
-        body.select(part, muscle, tracker)
+        if mixer:
+            part = muscle = tracker = None
+        body.select(part, muscle, tracker, dot if part else None)
         bs, os_ = self._suits_bs, self._suits_os
         contacts = self._suits_contacts
         follows = bool(os_.get("follow_bhaptics", True))
         if part:
-            self._suits_part_card.show_part(part, (bs.get("devices") or {}).get(part) or {})
+            self._suits_part_card.show_part(
+                part, (bs.get("devices") or {}).get(part) or {}, dot,
+                dot is not None and self._suits_mixer_at(part, dot) is not None)
             self._suits_part_card.set_check(
                 None if contacts is None else len(contacts.get(part) or ()))
         if muscle:
@@ -422,18 +653,30 @@ class SuitsMixin:
         if tracker:
             self._suits_tracker_card.show_tracker(tracker, TRACKER_NAMES[tracker],
                                                   self._suits_spots[tracker])
+        if mixer:
+            position, index = self._suits_mix["dot"]
+            name, _patch = suit_mixer.patch_of(position, index)
+            self._suits_mixer_card.show_mixer(
+                mixer, body_map.display_name(position),
+                patch=f"Whole {name.lower()}" if self._suits_mix_missing() else "",
+                choosing=self._suits_choosing, note=self._suits_mix_note,
+                owo_on=self._suits_owo_on,
+                hidden="" if position in self._suits_parts_shown
+                else body_map.display_name(position))
+        self._suits_mixer_card.setVisible(bool(mixer))
+        self._suits_mixer_row.set_picked(self._suits_mix["id"] if mixer else "")
         self._suits_part_card.setVisible(bool(part))
         self._suits_muscle_card.setVisible(bool(muscle))
         self._suits_tracker_card.setVisible(bool(tracker))
-        self._suits_pick_hint.setVisible(not (part or muscle or tracker))
+        self._suits_pick_hint.setVisible(not (part or muscle or tracker or mixer))
         self._suits_part_chips.set_picked(part)
         self._suits_muscle_chips.set_picked(muscle)
         self._suits_tracker_chips.set_picked(tracker)
-        self._suits_align_column(part, muscle, tracker)
+        self._suits_align_column(part, muscle, tracker, bool(mixer))
         # the lines follow once the column has laid the cards out
         QTimer.singleShot(0, self._suits_stage.leaders.update)
 
-    def _suits_align_column(self, part, muscle, tracker) -> None:
+    def _suits_align_column(self, part, muscle, tracker, mixer: bool = False) -> None:
         """Move the open cards down so the first one sits level with what
         it is for -- its line runs short and level -- as far as they all
         still fit beside her."""
@@ -441,7 +684,8 @@ class SuitsMixin:
         picks = [(c, body.anchor(kind, name)) for c, kind, name in (
             (self._suits_part_card, "part", part),
             (self._suits_muscle_card, "muscle", muscle),
-            (self._suits_tracker_card, "tracker", tracker)) if name]
+            (self._suits_tracker_card, "tracker", tracker),
+            (self._suits_mixer_card, "mixer", mixer)) if name]
         pad = COLUMN_TOP
         if picks and picks[0][1] is not None:
             used = sum(c.sizeHint().height() + 10 for c, _a in picks)
@@ -458,7 +702,8 @@ class SuitsMixin:
         for kind, name, card, hue in (
                 ("part", part, self._suits_part_card, BHAPTICS_HUE),
                 ("muscle", muscle, self._suits_muscle_card, OWO_HUE),
-                ("tracker", tracker, self._suits_tracker_card, TRACKERS_HUE)):
+                ("tracker", tracker, self._suits_tracker_card, TRACKERS_HUE),
+                ("mixer", self._suits_mix, self._suits_mixer_card, BHAPTICS_HUE)):
             if not name or not card.isVisibleTo(stage):
                 continue
             start = body.anchor(kind, name)
@@ -901,6 +1146,17 @@ class SuitsMixin:
             self._suits_placing = None
         self._suits_parts_shown, self._suits_bh_shown = shown, dots
         self._suits_owo_on, self._suits_spots = owo_on, spots
+        mixing = (self.controller.get_suit_mixers() if dots else None) or {}
+        self._suits_mixers = list(mixing.get("mixers") or ())
+        self._suits_offers = list(mixing.get("offers") or ())
+        self._suits_mixer_row.set_mixers(self._suits_mixers)
+        self._suits_mixer_row.set_offers(self._suits_offers)
+        self._suits_body.set_mixed({p: bool(m.get("on", True)) for m in self._suits_mixers
+                                    for p in suit_mixer.points_of(m)})
+        for w in (self._suits_mixers_lbl, self._suits_mixer_row):
+            w.setVisible(dots)
+        for w in self._suits_legend["mixed"]:
+            w.setVisible(bool(self._suits_mixers))
         self._suits_bh_card.setVisible(bh_on)
         self._suits_owo_card.setVisible(owo_on)
         for w in [self._suits_parts_lbl, self._suits_part_chips,
@@ -1049,7 +1305,10 @@ class SuitsMixin:
                 total = sum(body_map.NODE_COUNTS[pos] for pos in mine)
                 items.append((f"{name}  {found} / {total}", tone(found, total)))
                 for pos in mine:
-                    gone = set(range(body_map.NODE_COUNTS[pos])) - set(contacts.get(pos) or ())
+                    # a dot a mixer plays isn't left without anything
+                    gone = {i for i in range(body_map.NODE_COUNTS[pos])
+                            if i not in (contacts.get(pos) or ())
+                            and not (self._suits_mixer_at(pos, i) or {}).get("on")}
                     if gone:
                         missing_dots[pos] = gone
             if owo_on:
@@ -1080,11 +1339,22 @@ class SuitsMixin:
                     "the contacts for what you have.")
         self._suits_check.set_items(items, note)
 
+    def _suits_avatar_look(self) -> None:
+        """Once a second while the page is on screen: another avatar, or one
+        that told more of itself, has other contacts and PhysBones."""
+        self._suits_looks = (self._suits_looks + 1) % 7
+        if self._suits_looks == 1:
+            key = self.controller.get_suits_avatar_key()
+            if key != self._suits_avatar_key:
+                self._suits_avatar_key = key
+                self.refresh_suits_status()
+
     def _refresh_suits_live(self) -> None:
         try:
             if (self.main_stack is None
                     or self.main_stack.currentWidget() is not self.views.get(VIEW_NAME)):
                 return
+            self._suits_avatar_look()
             live = self.controller.get_suits_live()
         except Exception:
             return
@@ -1093,6 +1363,9 @@ class SuitsMixin:
         sending = live.get("owo_sending") or {}
         muscle = self._suits_muscle_card.muscle
         self._suits_muscle_card.show_level(sending.get(muscle) if muscle else None)
+        if self._suits_mix is not None and self._suits_mix["id"]:
+            self._suits_mixer_card.show_live(
+                self.controller.get_suit_mixer_live(self._suits_mix["id"]) or {})
         dots = live.get("dots") or {}
         buzzing = sum(1 for frame in dots.values() for v in frame if v)
         parts = []

@@ -1,6 +1,7 @@
 """SuitsRouter reads the avatar once and feeds both suits. Pinned here:
 contacts reach the right bHaptics dots and OWO muscles, the strength
-scales both, Off and VRChat going quiet silence both (once), the page's
+scales both, Off and VRChat going quiet silence both (once), a dot with a
+mixer plays its sources too (and OWO never does), the page's
 test holds play while VRChat is quiet but never while Off, and a suit
 that's switched off or not connected gets nothing."""
 
@@ -313,3 +314,178 @@ def test_owo_intensity_edges():
     assert owo_intensity(1.0, {"enabled": False, "max": 80}, 1.0) == 0
     assert owo_intensity(5.0, cfg, 3.0) == 80
     assert owo_intensity(1.0, cfg, 0.0) == 0
+
+
+# ---- mixers (suit_mixer.py) -----------------------------------------------------
+
+def _mixer(r, cfg, sources=({"parameter": "Tail", "threshold": 0.0},), **mixer):
+    import suit_mixer
+    cfg["bhaptics"]["mixers"] = suit_mixer.clean_mixers(
+        [{"points": ["VestFront/2", "VestFront/3"], "sources": list(sources), **mixer}])
+    r.configure(cfg, bhaptics_on=True, owo_on=True)
+
+
+def test_a_pull_plays_the_mixers_dots_and_never_owo(rig):
+    r, store, bh, owo, _scale, cfg, _clock = rig
+    _mixer(r, cfg)
+    store.update_parameter("Tail_Stretch", 0.6)
+    r.tick()
+    assert bh.frames["VestFront"][:5] == [0, 0, 60, 60, 0]
+    assert sum(bh.frames["VestBack"]) == 0
+    assert owo.active == {}
+    assert r.live()["frame"]["VestFront"][2] == 0.6
+
+
+def test_touch_and_pull_add_up_and_owo_keeps_the_whole_touch(rig):
+    r, store, bh, owo, _scale, cfg, _clock = rig
+    _mixer(r, cfg)
+    store.update_parameter("Tail_Stretch", 0.25)
+    store.update_parameter("bOSC/v2/VestFront/2/others", True)
+    r.tick()
+    assert bh.frames["VestFront"][2:4] == [75, 25]       # half the touch, and the pull
+    assert owo.active == {"Pectoral_L": 100}
+
+
+def test_an_avatar_without_the_bone_plays_the_touch_as_usual(rig):
+    r, store, bh, _owo, _scale, cfg, _clock = rig
+    _mixer(r, cfg)
+    store.update_parameter("bOSC/v2/VestFront/2/others", True)
+    r.tick()
+    assert bh.frames["VestFront"][2:4] == [100, 0]
+
+
+def test_a_mixed_dot_keeps_every_dots_rules(rig):
+    r, store, bh, _owo, scale, cfg, _clock = rig
+    _mixer(r, cfg)
+    store.update_parameter("Tail_Stretch", 1.0)
+    cfg["bhaptics"]["devices"]["VestFront"]["intensity"] = 50
+    scale["v"] = 0.5
+    _mixer(r, cfg)
+    r.tick()
+    assert bh.frames["VestFront"][2] == 25               # the part's and the sidebar's
+    cfg["bhaptics"]["devices"]["VestFront"]["enabled"] = False
+    _mixer(r, cfg)
+    r.tick()
+    assert bh.frames["VestFront"] == [0] * 20
+
+
+def test_off_and_a_quiet_vrchat_silence_a_pull(rig):
+    r, store, bh, _owo, scale, cfg, _clock = rig
+    _mixer(r, cfg)
+    store.update_parameter("Tail_Stretch", 1.0)
+    r.tick()
+    r._stale.value = True
+    r.tick()
+    assert bh.ends == 1 and bh.frames["VestFront"] == [0] * 20
+    assert r.live()["frame"]["VestFront"] == (0.0,) * 20
+    r._stale.value = False
+    r.tick()
+    assert bh.frames["VestFront"][2] == 100
+    scale["v"] = 0.0
+    r.tick()
+    assert bh.ends == 2 and bh.frames["VestFront"] == [0] * 20
+
+
+def test_a_pull_left_frozen_is_cut_and_one_still_held_gets_longer(rig):
+    r, store, bh, _owo, _scale, cfg, clock = rig
+    _mixer(r, cfg)
+    _safety(r, cfg, TOY_SAFETY)
+    store.update_parameter("Tail_Stretch", 0.5)          # posed, or its holder left
+    r.tick()
+    clock.t += 1.1
+    r.tick()
+    assert bh.frames["VestFront"][2] == 0
+    store.update_parameter("Tail_IsGrabbed", True)       # somebody holds it there
+    r.tick()
+    assert bh.frames["VestFront"][2] == 50
+    clock.t += 7.0
+    r.tick()
+    assert bh.frames["VestFront"][2] == 50
+    clock.t += 30.0
+    r.tick()
+    assert bh.frames["VestFront"][2] == 0
+    store.update_parameter("Tail_Stretch", 0.7)          # it moved: it plays again
+    r.tick()
+    assert bh.frames["VestFront"][2] == 70
+
+
+def test_anti_stuck_looks_at_what_came_in_not_at_what_is_left_of_it(rig):
+    """Under Starts at nothing plays, and the timer still runs."""
+    r, store, bh, _owo, _scale, cfg, clock = rig
+    _mixer(r, cfg, [{"parameter": "Tail", "threshold": 0.4, "gain": 5}])
+    _safety(r, cfg, TOY_SAFETY)
+    for stretch in (0.3, 0.6):
+        store.update_parameter("Tail_Stretch", stretch)
+        r.tick()
+    assert bh.frames["VestFront"][2] == 100
+    clock.t += 1.1
+    r.tick()
+    assert bh.frames["VestFront"][2] == 0
+
+
+def test_the_sources_test_plays_through_the_mixer(rig):
+    r, _store, bh, _owo, scale, cfg, clock = rig
+    _mixer(r, cfg, [{"id": "s1", "parameter": "Tail", "level": 40}], id="m1")
+    r._stale.value = True                                # no VRChat needed
+    scale["v"] = 0.5
+    r.hold_source("m1", "s1", 5.0)
+    r.tick()
+    assert bh.frames["VestFront"][:5] == [0, 0, 19, 19, 0]     # (1 - 0.05) * 40 % * 50 %
+    scale["v"] = 0.0
+    r.tick()
+    assert bh.frames["VestFront"] == [0] * 20            # never while Off
+    scale["v"] = 1.0
+    r.tick()
+    assert bh.frames["VestFront"][2] == 38
+    r.hold_source("m1", "s1", None)
+    r.tick()
+    assert bh.frames["VestFront"] == [0] * 20
+    r.hold_source("m1", "s1", 5.0)
+    clock.t += 5.1
+    r.tick()
+    assert bh.frames["VestFront"] == [0] * 20            # lets go by itself
+
+
+def test_notify_wakes_for_a_mixers_parameters(rig):
+    r, _store, _bh, _owo, _scale, cfg, _clock = rig
+    _mixer(r, cfg)
+    for address, wakes in (("/avatar/parameters/Tail_Stretch", True),
+                           ("/avatar/parameters/Tail_IsGrabbed", True),
+                           ("/avatar/parameters/VF9_Tail_Stretch", True),
+                           ("/avatar/parameters/Tail_Angle", False)):
+        r._wake.clear()
+        r.notify(address)
+        assert r._wake.is_set() is wakes, address
+
+
+def test_what_anti_stuck_let_go_of_is_told_to_the_page(rig):
+    r, store, _bh, _owo, _scale, cfg, clock = rig
+    _mixer(r, cfg, [{"id": "s1", "parameter": "Tail"}], id="m1")
+    _safety(r, cfg, TOY_SAFETY)
+    store.update_parameter("Tail_Stretch", 0.5)
+    r.tick()
+    assert r.live()["stuck"] == frozenset()
+    clock.t += 1.1
+    r.tick()
+    assert r.live()["stuck"] == {("m1", "s1")}
+    store.update_parameter("Tail_Stretch", 0.6)
+    r.tick()
+    assert r.live()["stuck"] == frozenset()
+
+
+def test_a_test_while_vrchat_is_quiet_doesnt_wake_a_frozen_source(rig):
+    r, store, bh, _owo, _scale, cfg, clock = rig
+    _mixer(r, cfg, [{"id": "s1", "parameter": "Tail"}, {"id": "s2", "parameter": "Ear"}], id="m1")
+    _safety(r, cfg, TOY_SAFETY)
+    store.update_parameter("Tail_Stretch", 0.5)
+    r.tick()
+    clock.t += 1.1
+    r.tick()
+    assert bh.frames["VestFront"][2] == 0              # frozen: cut
+    r._stale.value = True
+    r.hold_source("m1", "s2", 5.0)
+    r.tick()
+    r.hold_source("m1", "s2", None)
+    r._stale.value = False
+    r.tick()
+    assert bh.frames["VestFront"][2] == 0              # the same value: still cut

@@ -21,6 +21,11 @@
 # holds still play while VRChat is quiet (so the suit can be tried without
 # it), never while Off.
 #
+# A dot with a mixer (suit_mixer.py) plays its sources -- a PhysBone's
+# stretch, a Float, a Bool -- with its own touch: mixed here, between the
+# body frame and the dots, so every rule for a dot holds for a mixed one.
+# OWO and the trackers never hear a mixer.
+#
 # Stuck contacts get the toys' rule (motor_router._antistuck_factor) with
 # each kind's own switch and timers -- the bHaptics suit's, the OWO suit's
 # and the trackers' anti-stuck on the Suits page (antistuck.py; each kind's
@@ -39,6 +44,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import body_map
+import suit_mixer
 from motor_router import MotorRouter
 from parameter_store import ParameterStore, store
 from polling import PollingThread
@@ -157,8 +163,13 @@ class SuitsRouter(PollingThread):
         self._owo_on = False
         self._trk_on = False
         self._tracker_keys: frozenset = frozenset()     # parameters the spots follow
+        self._mixers: List[Dict[str, Any]] = []
+        self._mixer_keys: frozenset = frozenset()       # ... and the mixers' sources
+        self._mixer_names = suit_mixer.NameFinder()
         self._silenced = True
         self._holds: Dict[Tuple[str, int], float] = {}     # (position, dot) -> until
+        self._stuck_sources: frozenset = frozenset()    # (mixer, source) anti-stuck let go of
+        self._source_holds: Dict[Tuple[str, str], float] = {}  # (mixer, source) -> until
         self._holds_lock = threading.Lock()
         self._live: Dict[str, Any] = {"frame": body_map.empty_frame(), "owo": {}}
 
@@ -173,6 +184,8 @@ class SuitsRouter(PollingThread):
         spots = (self._config.get("trackers") or {}).get("spots") or {}
         self._tracker_keys = frozenset(n for c in spots.values()
                                        for n in (c or {}).get("params") or ())
+        self._mixers = list((self._config.get("bhaptics") or {}).get("mixers") or ())
+        self._mixer_keys = suit_mixer.parameter_keys(self._mixers)
         self._bh_on = bool(bhaptics_on)
         self._owo_on = bool(owo_on)
         self._trk_on = bool(trackers_on)
@@ -181,7 +194,8 @@ class SuitsRouter(PollingThread):
     def notify(self, address: str) -> None:
         """OSC receive thread: wake the tick now if the body reads this."""
         key = ParameterStore._canon_param_key(strip_param_prefix(address))
-        if body_map.is_input_key(key) or key in self._tracker_keys:
+        if (body_map.is_input_key(key) or key in self._tracker_keys
+                or suit_mixer.bare(key) in self._mixer_keys):
             self._wake.set()
 
     def hold_dot(self, position: str, index: int, seconds: Optional[float]) -> None:
@@ -198,6 +212,18 @@ class SuitsRouter(PollingThread):
     def hold_position(self, position: str, seconds: float) -> None:
         for i in range(body_map.NODE_COUNTS.get(position, 0)):
             self.hold_dot(position, i, seconds)
+
+    def hold_source(self, mixer_id: str, source_id: str, seconds: Optional[float]) -> None:
+        """The mixer card's test: play one source at full for `seconds`
+        (None lets go), through its mixer, the part's strength and the
+        sidebar's. Refused when Off."""
+        key = (str(mixer_id), str(source_id))
+        with self._holds_lock:
+            if seconds is None:
+                self._source_holds.pop(key, None)
+            else:
+                self._source_holds[key] = self._clock() + max(0.0, float(seconds))
+        self._wake.set()
 
     def live(self) -> Dict[str, Any]:
         """What the body looks like right now, for the page."""
@@ -230,30 +256,79 @@ class SuitsRouter(PollingThread):
                     out.setdefault(pos, [0] * n)[i] = TEST_DOT_LEVEL
         return out
 
-    def _gate(self, kind: str, now: float):
+    def _held_sources(self, now: float) -> frozenset:
+        with self._holds_lock:
+            for key in [k for k, until in self._source_holds.items() if until <= now]:
+                del self._source_holds[key]
+            return frozenset(self._source_holds)
+
+    def _mixed(self, frame: body_map.Frame, params: Dict[str, Any],
+               now: float) -> body_map.Frame:
+        """The suit's frame with the mixers in it. Each source goes through
+        the suit's anti-stuck on what came in, with its own timer; a PhysBone
+        someone is holding gets the longer one -- held still isn't stuck.
+        A source held by its test button plays as if it were at full. The
+        ones anti-stuck let go of are kept for the page (`live()["stuck"]`)."""
+        self._stuck_sources = frozenset()
+        if not self._mixers:
+            return frame
+        tests = self._held_sources(now)
+        if not params and not tests:
+            return frame
+        gate, done = self._gate("bhaptics", now, timers="mixers")
+        stuck = set()
+
+        def levels_of(mixer: Dict[str, Any]) -> Optional[List[float]]:
+            levels = []
+            for s in mixer.get("sources") or ():
+                if (mixer.get("id"), s.get("id")) in tests:
+                    levels.append(suit_mixer.shape(s, 1.0, True))
+                    continue
+                read = suit_mixer.read_source(s, params, self._mixer_names)
+                if read is not None:
+                    key, came_in, held = read
+                    value = gate(("source", key), came_in, held)
+                    if value < came_in:
+                        stuck.add((mixer.get("id"), s.get("id")))
+                    levels.append(suit_mixer.shape(s, value, held))
+            return levels or None       # none of them on this avatar
+
+        out = suit_mixer.mix_frame(frame, self._mixers, levels_of)
+        if params:          # a test with VRChat quiet read nothing: the timers stay
+            done()
+        self._stuck_sources = frozenset(stuck)
+        return out
+
+    def _gate(self, kind: str, now: float, timers: str = ""):
         """Anti-stuck's gate for one kind ("bhaptics", "owo", "trackers"),
         its switch and timers from the settings snapshot: a function
         (key, level) -> level, cut or fading, with its own timers --
         compared against what came in, never against what went out, so a
         cut input stays cut until VRChat sends a new value. Call `done()`
-        once the tick's inputs went through it."""
+        once the tick's inputs went through it. `timers` keeps them apart
+        from the kind's other inputs (the bHaptics mixers'); `held` gives a
+        level the time one at the top gets."""
         cfg = (self._config.get(kind) or {}).get("antistuck") or {}
         enabled = bool(cfg.get("enabled"))
         active_s = _seconds(cfg.get("active_s", 1.0), 1.0)
         peaked_s = _seconds(cfg.get("peaked_s", 10.0), 10.0)
-        seen, fresh = self._still.get(kind) or {}, {}
+        timers = timers or kind
+        seen, fresh = self._still.get(timers) or {}, {}
 
-        def gate(key: Tuple[Any, ...], v: float) -> float:
+        def gate(key: Tuple[Any, ...], v: float, held: bool = False) -> float:
             if v <= STUCK_EPSILON:
                 return v                    # off: nothing to hold, timer forgotten
             last = seen.get(key)
             if last is None or abs(v - last[0]) > STUCK_EPSILON or not enabled:
                 last = (v, now)             # moved (or switched off): the fuse restarts
             fresh[key] = last
-            return v * stuck_factor(v, max(0.0, now - last[1]), active_s, peaked_s) if enabled else v
+            if not enabled:
+                return v
+            return v * stuck_factor(1.0 if held else v, max(0.0, now - last[1]),
+                                    active_s, peaked_s)
 
         def done() -> None:
-            self._still[kind] = fresh
+            self._still[timers] = fresh
         return gate, done
 
     def _unstick(self, kind: str, reading: body_map.BodyReading,
@@ -312,6 +387,7 @@ class SuitsRouter(PollingThread):
 
         # what each one feels, through its own anti-stuck
         bh_reading = owo_reading = None
+        params: Dict[str, Any] = {}
         trk_cfg = cfg.get("trackers") or {}
         trk_values: Dict[str, float] = {}
         if live_contacts:
@@ -346,17 +422,17 @@ class SuitsRouter(PollingThread):
             if bh_reading is not None:
                 frame = body_map.bhaptics_frame(bh_reading, bh.get("react_to", body_map.REACT_BOTH),
                                                 bool(bh.get("follow_owo", True)))
-                dots = body_map.bhaptics_dots(frame, bh.get("devices") or {}, scale)
             else:
                 frame = body_map.empty_frame()
-                dots = {pos: [0] * n for pos, n in body_map.POSITIONS}
+            if not off:             # quiet: only a mixer's test, like a held dot
+                frame = self._mixed(frame, params, self._clock())
+            dots = body_map.bhaptics_dots(frame, bh.get("devices") or {}, scale)
             if not off:
                 for pos, held in self._active_holds(self._clock()).items():
                     dots[pos] = [max(a, b) for a, b in zip(dots[pos], held)]
             for pos in self.bhaptics.connected_positions():
                 self.bhaptics.submit_frame(pos, dots.get(pos, ()))
-            if bh_reading is not None:
-                self._live = dict(self._live, frame=frame)
+            self._live = dict(self._live, frame=frame, stuck=self._stuck_sources)
 
         if owo_on:
             ow = cfg.get("owo") or {}

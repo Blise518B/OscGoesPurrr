@@ -81,6 +81,7 @@ STEPS = {
     "Suits": (
         Step("Watch every touch land", "Both suits on one body.", "Body"),
         Step("Connect your bHaptics suit", "Bluetooth, no bHaptics Player.", "Connect"),
+        Step("Right-click a dot to mix it", "A pulled PhysBone can play it too.", "Mixers"),
         Step("Feel both suits at once", "One touch, bHaptics and OWO.",
              "Also feel OWO's contacts"),
     ),
